@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Env and secrets
+.env
+.env.*
+!.env.example
+
+# Data
+data/raw/*
+data/processed/*
+!data/raw/.gitkeep
+!data/processed/.gitkeep
+
+# Eval and tool output
+evals/results/
+.promptfoo/
+
+# Node / UI
+node_modules/
+.next/
+
+# IaC
+infra/terraform/.terraform/
+*.tfstate*
+
+# Claude Code local settings
+.claude/settings.local.json
+
+# OS
+.DS_Store
