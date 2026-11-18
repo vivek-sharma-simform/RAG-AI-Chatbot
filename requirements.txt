@@ -1,0 +1,5 @@
+# Runtime dependencies, pinned. Add new ones in the phase that first uses them.
+pydantic==2.14.3
+pydantic-settings==2.16.3
+qdrant-client==1.20.0
+psycopg[binary]==3.3.9

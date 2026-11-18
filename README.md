@@ -69,28 +69,32 @@ Free-tier limits change often; check them before relying on one.
 
 ## Getting started
 
-> The code doesn't exist yet. These are the target commands once Phase 0 is complete.
+> Steps 1-3 and the tests work after Phase 0; steps 4-5 and the evals arrive in later phases.
 
 ```bash
-# 1. Install dependencies
-uv sync
+# 1. Create the virtualenv and install dependencies
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements-dev.txt
+pre-commit install
 
 # 2. Configure secrets
 cp .env.example .env   # then fill in your keys
 
-# 3. Start the local stack (Qdrant, Postgres, Langfuse)
-docker compose -f infra/docker/docker-compose.yml up -d
+# 3. Start the local stack (Qdrant, Postgres)
+docker compose -f infra/docker/docker-compose.yml up -d --wait
 
 # 4. Ingest documents placed in data/raw/
-uv run python -m ingestion.run
+python -m ingestion.run
 
 # 5. Run the API and UI
-uv run uvicorn api.main:app --reload
-uv run streamlit run ui/app.py
+uvicorn api.main:app --reload
+streamlit run ui/app.py
 
 # 6. Run tests and evals
-uv run pytest tests/
-uv run pytest evals/tests/
+pytest -m "not integration"   # fast, no docker
+pytest -m integration         # needs the docker stack
+pytest evals/tests/
 npx promptfoo redteam run -c evals/redteam/promptfooconfig.yaml
 ```
 

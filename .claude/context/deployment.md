@@ -11,7 +11,7 @@ gate fails -> PR blocked
 ## Environments
 | Env | Hosting | Langfuse project |
 | --- | --- | --- |
-| local | docker compose (Qdrant, Postgres, Langfuse) | local |
+| local | docker compose (Qdrant, Postgres); Langfuse Cloud until Phase 5 | local |
 | staging | Cloud Run, scale to zero | staging |
 | production | Cloud Run, scale to zero | production |
 

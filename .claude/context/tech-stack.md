@@ -2,7 +2,7 @@
 
 | Layer | Primary | Backup |
 | --- | --- | --- |
-| Language / tooling | Python 3.12, uv, ruff, mypy, pytest, pre-commit | - |
+| Language / tooling | Python 3.12, venv + pip (requirements.txt), ruff, mypy, pytest, pre-commit | - |
 | LLM | Groq (open models) | Gemini free tier, OpenRouter free models, Ollama (local) |
 | LLM gateway | LiteLLM (fallbacks, cost tracking) | - |
 | Embeddings | BGE / Nomic via sentence-transformers (local) | Gemini, Jina |
