@@ -25,7 +25,7 @@ jobs:
       - run: pip install -r requirements-dev.txt
       - run: ruff check .
       - run: ruff format --check .
-      - run: mypy core agent api guardrails tests
+      - run: mypy core agent api guardrails tests scripts
       - run: pytest -m "not integration"
 
   integration:

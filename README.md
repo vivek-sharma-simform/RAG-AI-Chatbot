@@ -97,10 +97,13 @@ docker compose -f infra/docker/docker-compose.yml up -d --wait
 Langfuse is not in the local stack yet; use Langfuse Cloud until Phase 5.
 
 ### 3. Get the reports
-The corpus is the 10 Nifty IT companies for FY2024 to FY2026: 30 PDFs, about 380 MB. The PDFs are not in git. `data/manifest.csv` lists each file's source URL and sha256. Download each file into `data/raw/` under the name in the manifest, then check them:
+The corpus is the 10 Nifty IT companies for FY2024 to FY2026: 30 PDFs, about 380 MB. The PDFs are not in git. `data/manifest.csv` lists each file's source URL and sha256.
 ```bash
-awk -F, 'NR>1{print $7"  data/raw/"$3}' data/manifest.csv | sha256sum -c --quiet && echo "corpus OK"
+python scripts/download_reports.py                 # download whatever is missing, hash-checked
+python scripts/download_reports.py --company tcs   # just one company
+python scripts/download_reports.py --verify-only   # check what is already in data/raw/
 ```
+Re-running is safe: files already present are skipped, and interrupted downloads resume.
 
 ### 4. Run the checks
 ```bash
