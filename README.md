@@ -69,33 +69,62 @@ Free-tier limits change often; check them before relying on one.
 
 ## Getting started
 
-> Steps 1-3 and the tests work after Phase 0; steps 4-5 and the evals arrive in later phases.
+### Prerequisites
+- Python 3.12, Git, Docker with Compose v2
+- Your user in the `docker` group: `sudo usermod -aG docker $USER`, then log out and back in
 
+### 1. Install
 ```bash
-# 1. Create the virtualenv and install dependencies
+git clone git@github.com:vivek-sharma-simform/RAG-AI-Chatbot.git
+cd RAG-AI-Chatbot
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements-dev.txt
 pre-commit install
+cp .env.example .env   # defaults point at the local stack; add LLM keys when a phase needs them
+```
 
-# 2. Configure secrets
-cp .env.example .env   # then fill in your keys
-
-# 3. Start the local stack (Qdrant, Postgres)
+### 2. Start the local stack
+```bash
 docker compose -f infra/docker/docker-compose.yml up -d --wait
+```
 
-# 4. Ingest documents placed in data/raw/
-python -m ingestion.run
+| Service | Address | Notes |
+| --- | --- | --- |
+| Qdrant | http://localhost:6333/dashboard | REST 6333, gRPC 6334 |
+| Postgres | `localhost:5433` | Port 5433 avoids clashing with a host Postgres. `finsight` is the admin user; `finsight_ro` is the agent's read-only user. |
 
-# 5. Run the API and UI
-uvicorn api.main:app --reload
-streamlit run ui/app.py
+Langfuse is not in the local stack yet; use Langfuse Cloud until Phase 5.
 
-# 6. Run tests and evals
-pytest -m "not integration"   # fast, no docker
-pytest -m integration         # needs the docker stack
-pytest evals/tests/
-npx promptfoo redteam run -c evals/redteam/promptfooconfig.yaml
+### 3. Get the reports
+The corpus is the 10 Nifty IT companies for FY2024 to FY2026: 30 PDFs, about 380 MB. The PDFs are not in git. `data/manifest.csv` lists each file's source URL and sha256. Download each file into `data/raw/` under the name in the manifest, then check them:
+```bash
+awk -F, 'NR>1{print $7"  data/raw/"$3}' data/manifest.csv | sha256sum -c --quiet && echo "corpus OK"
+```
+
+### 4. Run the checks
+```bash
+ruff check . && ruff format --check .
+mypy core agent api guardrails tests
+pytest -m "not integration"   # fast, no docker needed
+pytest -m integration         # needs the stack from step 2
+```
+
+The integration tests also confirm the agent's database user cannot write (non-negotiable 5).
+
+### 5. Reset
+```bash
+docker compose -f infra/docker/docker-compose.yml down -v   # deletes local DB and vector data
+```
+Use `down -v` to rebuild from scratch. The script that creates the read-only role only runs when the Postgres volume is new.
+
+### Coming in later phases
+```bash
+python -m ingestion.run                 # Phase 1: ingest data/raw/
+uvicorn api.main:app --reload           # Phase 8: API
+streamlit run ui/app.py                 # Phase 8: UI
+pytest evals/tests/                     # Phase 2 and 6: evals
+npx promptfoo redteam run -c evals/redteam/promptfooconfig.yaml   # Phase 6: red team
 ```
 
 ## Roadmap
