@@ -69,29 +69,65 @@ Free-tier limits change often; check them before relying on one.
 
 ## Getting started
 
-> The code doesn't exist yet. These are the target commands once Phase 0 is complete.
+### Prerequisites
+- [uv](https://docs.astral.sh/uv/getting-started/installation/) (installs Python 3.12 for you if needed), Git, Docker with Compose v2
+- Your user in the `docker` group: `sudo usermod -aG docker $USER`, then log out and back in
 
+### 1. Install
 ```bash
-# 1. Install dependencies
-uv sync
+git clone git@github.com:vivek-sharma-simform/RAG-AI-Chatbot.git
+cd RAG-AI-Chatbot
+uv sync                 # creates .venv and installs exactly what uv.lock pins
+uv run pre-commit install
+cp .env.example .env   # defaults point at the local stack; add LLM keys when a phase needs them
+```
 
-# 2. Configure secrets
-cp .env.example .env   # then fill in your keys
+Add a dependency with `uv add <pkg>` (or `uv add --dev <pkg>` for tooling) and commit both `pyproject.toml` and `uv.lock`.
 
-# 3. Start the local stack (Qdrant, Postgres, Langfuse)
-docker compose -f infra/docker/docker-compose.yml up -d
+### 2. Start the local stack
+```bash
+docker compose -f infra/docker/docker-compose.yml up -d --wait
+```
 
-# 4. Ingest documents placed in data/raw/
-uv run python -m ingestion.run
+| Service | Address | Notes |
+| --- | --- | --- |
+| Qdrant | http://localhost:6333/dashboard | REST 6333, gRPC 6334 |
+| Postgres | `localhost:5433` | Port 5433 avoids clashing with a host Postgres. `finsight` is the admin user; `finsight_ro` is the agent's read-only user. |
 
-# 5. Run the API and UI
-uv run uvicorn api.main:app --reload
-uv run streamlit run ui/app.py
+Langfuse is not in the local stack yet; use Langfuse Cloud until Phase 5.
 
-# 6. Run tests and evals
-uv run pytest tests/
-uv run pytest evals/tests/
-npx promptfoo redteam run -c evals/redteam/promptfooconfig.yaml
+### 3. Get the reports
+The corpus is the 10 Nifty IT companies for FY2024 to FY2026: 30 PDFs, about 380 MB. The PDFs are not in git. `data/manifest.csv` lists each file's source URL and sha256.
+```bash
+uv run python scripts/download_reports.py                 # download whatever is missing, hash-checked
+uv run python scripts/download_reports.py --company tcs   # just one company
+uv run python scripts/download_reports.py --verify-only   # check what is already in data/raw/
+```
+Re-running is safe: files already present are skipped, and interrupted downloads resume.
+
+### 4. Run the checks
+```bash
+uv run ruff check . && uv run ruff format --check .
+uv run mypy core agent api guardrails tests scripts
+uv run pytest -m "not integration"   # fast, no docker needed
+uv run pytest -m integration         # needs the stack from step 2
+```
+
+The integration tests also confirm the agent's database user cannot write (non-negotiable 5).
+
+### 5. Reset
+```bash
+docker compose -f infra/docker/docker-compose.yml down -v   # deletes local DB and vector data
+```
+Use `down -v` to rebuild from scratch. The script that creates the read-only role only runs when the Postgres volume is new.
+
+### Coming in later phases
+```bash
+uv run python -m ingestion.run          # Phase 1: ingest data/raw/
+uv run uvicorn api.main:app --reload    # Phase 8: API
+uv run streamlit run ui/app.py          # Phase 8: UI
+uv run pytest evals/tests/              # Phase 2 and 6: evals
+npx promptfoo redteam run -c evals/redteam/promptfooconfig.yaml   # Phase 6: red team
 ```
 
 ## Roadmap

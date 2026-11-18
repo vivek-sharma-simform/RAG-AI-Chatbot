@@ -1,7 +1,7 @@
 # Project overview
 
 ## Goal
-Answer questions about public company annual reports (about 10 companies, 3 fiscal years each), with cited sources, correct numbers, honest abstention and safe refusals. Every component runs on a free tier.
+Answer questions about the annual reports of the 10 Nifty IT companies (TCS, Infosys, HCLTech, Wipro, Tech Mahindra, LTIMindtree, Persistent, Coforge, Mphasis, Oracle Financial Services) for FY2024, FY2025 and FY2026, with cited sources, correct numbers, honest abstention and safe refusals. Every component runs on a free tier.
 
 ## Why this project
 It is a learning vehicle. Each phase teaches one production skill: ingestion, retrieval, agents, observability, evaluation, guardrails, delivery and operations.

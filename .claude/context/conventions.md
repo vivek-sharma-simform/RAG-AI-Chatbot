@@ -1,7 +1,7 @@
 # Conventions
 
 ## Code
-- Python 3.12, managed with `uv`. Lint and format with `ruff`; type-check with `mypy --strict` on `agent/`, `api/` and `guardrails/`.
+- Python 3.12, managed with `uv`: dependencies in `pyproject.toml`, every package pinned in `uv.lock` (committed). Add one with `uv add` (or `uv add --dev`) in the phase that first uses it; run tools with `uv run`. Lint and format with `ruff`; type-check with `mypy --strict` on `agent/`, `api/` and `guardrails/`.
 - Pydantic models for every external boundary: API bodies, tool args/results, node outputs.
 - Config via `pydantic-settings` from env vars; never hard-code keys or URLs.
 - Async I/O in `api/` and tools; no blocking calls in request handlers.

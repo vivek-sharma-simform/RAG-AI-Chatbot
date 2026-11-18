@@ -22,4 +22,4 @@ Planned start: 2026-11-23. Planned production date: 2027-01-31.
 Update the status here (or in the project doc's phase tracker) as phases complete.
 
 ## Current phase
-Phase 0: not started.
+Phase 0: in progress (branch `chore/phase-0-setup`).
