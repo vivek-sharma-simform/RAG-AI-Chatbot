@@ -1,8 +1,27 @@
-# Tool configuration only. Dependencies live in requirements*.txt (installed into .venv with pip).
 [project]
 name = "finsight"
 version = "0.1.0"
+description = "Agentic RAG chatbot over Nifty IT annual reports"
 requires-python = ">=3.12,<3.13"
+# Add runtime deps with `uv add <pkg>` in the phase that first uses them; uv.lock pins everything.
+dependencies = [
+    "pydantic>=2.14.3",
+    "pydantic-settings>=2.16.3",
+    "qdrant-client>=1.20.0",
+    "psycopg[binary]>=3.3.9",
+]
+
+[dependency-groups]
+# Keep ruff in step with .pre-commit-config.yaml.
+dev = [
+    "ruff==0.17.5",
+    "mypy>=2.4.1",
+    "pytest>=9.2.0",
+    "pre-commit>=4.7.0",
+]
+
+[tool.uv]
+package = false # an application, not a library: don't build/install the project itself
 
 [tool.ruff]
 line-length = 100
