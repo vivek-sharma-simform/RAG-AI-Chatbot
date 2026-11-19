@@ -108,7 +108,7 @@ Re-running is safe: files already present are skipped, and interrupted downloads
 ### 4. Run the checks
 ```bash
 uv run ruff check . && uv run ruff format --check .
-uv run mypy core agent api guardrails tests scripts
+uv run mypy core agent api guardrails ingestion tests scripts
 uv run pytest -m "not integration"   # fast, no docker needed
 uv run pytest -m integration         # needs the stack from step 2
 ```
