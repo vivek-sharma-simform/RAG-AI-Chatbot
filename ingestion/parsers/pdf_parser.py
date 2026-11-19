@@ -1,219 +1,115 @@
-"""Step 1 of ingestion: parse annual-report PDFs with Docling and cache the result.
+"""Ingestion step 1: turn each PDF in data/raw/ into a Docling JSON file in data/processed/.
 
-Parsing is by far the slowest step (layout + table models on CPU), so each PDF is parsed
-once and stored in data/processed/:
+Parsing is slow (about 1-2 s per page on CPU), so each PDF is parsed once. If the JSON
+file already exists, the PDF is skipped. Use --force to parse it again.
 
-    <stem>.docling.json   the full DoclingDocument (text, headings, tables, page numbers)
-    <stem>.meta.json      ParseMeta: source hash, Docling version, options, timing, status
+    uv run python -m ingestion.parsers.pdf_parser                               # all PDFs
+    uv run python -m ingestion.parsers.pdf_parser --company tcs --fy fy2025     # one report
+    uv run python -m ingestion.parsers.pdf_parser --company ofss --pages 1-10 --out-dir /tmp/trial
 
-A PDF is re-parsed only if its sha256, the Docling version or the parse options change,
-or if --force is given. The meta file is written last, so its presence means "complete".
+Keep --pages trials in a separate --out-dir, or the full run will skip that report.
 """
 
-from __future__ import annotations
-
-import hashlib
-import json
-import logging
-import os
+import argparse
+import sys
 import time
-from collections.abc import Callable
-from datetime import UTC, datetime
-from importlib.metadata import version
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, Protocol
+from typing import Any
 
-from pydantic import BaseModel, Field
+from docling.datamodel.base_models import InputFormat
+from docling.datamodel.pipeline_options import (
+    PdfPipelineOptions,
+    TableFormerMode,
+    TableStructureOptions,
+)
+from docling.document_converter import DocumentConverter, PdfFormatOption
+from docling_core.types.doc.base import ImageRefMode
+from docling_core.types.doc.document import DoclingDocument
 
-if TYPE_CHECKING:
-    from docling_core.types.doc.document import DoclingDocument
-
-log = logging.getLogger(__name__)
-
-DOC_SUFFIX = ".docling.json"
-META_SUFFIX = ".meta.json"
-
-
-class ParseOptions(BaseModel, frozen=True):
-    """Options that change the parsed output. Any change invalidates the cache."""
-
-    do_ocr: bool = False  # the reports are digital PDFs with a text layer; OCR is slow
-    table_mode: Literal["accurate", "fast"] = "accurate"  # numbers matter: favour accuracy
-    page_range: tuple[int, int] | None = None  # (first, last), 1-based; None = whole file
-
-    def fingerprint(self) -> str:
-        return hashlib.sha256(self.model_dump_json().encode()).hexdigest()[:16]
+RAW_DIR = Path("data/raw")
+PROCESSED_DIR = Path("data/processed")
+ALL_PAGES = (1, sys.maxsize)  # Docling's own default page range
 
 
-class ParseMeta(BaseModel):
-    source_file: str
-    source_sha256: str
-    docling_version: str
-    options: ParseOptions
-    options_fingerprint: str
-    status: Literal["success", "partial_success"]
-    num_pages: int
-    seconds: float
-    parsed_at: datetime
-    errors: list[str] = Field(default_factory=list)
-
-
-ParseOutcome = Literal["parsed", "cached"]
-
-
-class ConversionLike(Protocol):
-    """The slice of docling's ConversionResult we use (lets tests fake the converter)."""
-
-    @property
-    def status(self) -> Any: ...
-    @property
-    def document(self) -> DoclingDocument: ...
-    @property
-    def errors(self) -> list[Any]: ...
-
-
-Converter = Callable[[Path, ParseOptions], ConversionLike]
-
-
-def sha256_file(path: Path, chunk: int = 1 << 20) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as f:
-        for block in iter(lambda: f.read(chunk), b""):
-            digest.update(block)
-    return digest.hexdigest()
-
-
-def cache_paths(pdf: Path, processed_dir: Path) -> tuple[Path, Path]:
-    return processed_dir / f"{pdf.stem}{DOC_SUFFIX}", processed_dir / f"{pdf.stem}{META_SUFFIX}"
-
-
-def docling_version() -> str:
-    return version("docling")
-
-
-def read_meta(meta_path: Path) -> ParseMeta | None:
-    try:
-        return ParseMeta.model_validate_json(meta_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None  # missing or corrupt: treat as not cached
-
-
-def is_cached(
-    pdf: Path, processed_dir: Path, options: ParseOptions, sha: str | None = None
-) -> bool:
-    doc_path, meta_path = cache_paths(pdf, processed_dir)
-    meta = read_meta(meta_path)
-    if meta is None or not doc_path.is_file():
-        return False
-    return (
-        meta.source_sha256 == (sha or sha256_file(pdf))
-        and meta.docling_version == docling_version()
-        and meta.options_fingerprint == options.fingerprint()
+def make_converter() -> DocumentConverter:
+    """Create the Docling converter once; it loads the layout and table models."""
+    options = PdfPipelineOptions(
+        do_ocr=False,  # the reports are digital PDFs with real text, so OCR is not needed
+        do_table_structure=True,  # rebuild table rows and columns
+        table_structure_options=TableStructureOptions(mode=TableFormerMode.ACCURATE),
     )
-
-
-def _atomic_write_text(path: Path, text: str) -> None:
-    tmp = path.with_name(f".{path.name}.tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
-
-
-def docling_converter(path: Path, options: ParseOptions) -> ConversionLike:
-    """The real converter. Imported lazily: loading docling pulls in torch and the models."""
-    from docling.datamodel.base_models import InputFormat
-    from docling.datamodel.pipeline_options import (
-        PdfPipelineOptions,
-        TableFormerMode,
-        TableStructureOptions,
+    return DocumentConverter(
+        format_options={InputFormat.PDF: PdfFormatOption(pipeline_options=options)}
     )
-    from docling.document_converter import DocumentConverter, PdfFormatOption
-
-    mode = TableFormerMode.ACCURATE if options.table_mode == "accurate" else TableFormerMode.FAST
-    pipeline = PdfPipelineOptions(
-        do_ocr=options.do_ocr,
-        do_table_structure=True,
-        table_structure_options=TableStructureOptions(mode=mode),
-    )
-    converter = DocumentConverter(
-        format_options={InputFormat.PDF: PdfFormatOption(pipeline_options=pipeline)}
-    )
-    kwargs: dict[str, Any] = {"raises_on_error": False}
-    if options.page_range:
-        kwargs["page_range"] = options.page_range
-    return converter.convert(path, **kwargs)
 
 
 def parse_pdf(
     pdf: Path,
-    processed_dir: Path,
-    options: ParseOptions | None = None,
-    *,
+    out_dir: Path,
+    converter: Any,
+    pages: tuple[int, int] | None = None,
     force: bool = False,
-    converter: Converter = docling_converter,
-) -> ParseOutcome:
-    """Parse one PDF into processed_dir, or skip it if an up-to-date cache exists."""
-    options = options or ParseOptions()
-    processed_dir.mkdir(parents=True, exist_ok=True)
-    sha = sha256_file(pdf)
-    if not force and is_cached(pdf, processed_dir, options, sha):
-        log.info("cached  %s", pdf.name)
-        return "cached"
+) -> bool:
+    """Parse one PDF into out_dir/<name>.json. Returns False if it was skipped."""
+    out_file = out_dir / f"{pdf.stem}.json"
+    if out_file.exists() and not force:
+        print(f"skip   {pdf.name} (already parsed)")
+        return False
 
-    doc_path, meta_path = cache_paths(pdf, processed_dir)
-    meta_path.unlink(missing_ok=True)  # invalidate first: a crash below must not look complete
+    print(f"parse  {pdf.name} ...", flush=True)
+    start = time.time()
+    result = converter.convert(pdf, page_range=pages or ALL_PAGES)
 
-    log.info("parsing %s ...", pdf.name)
-    started = time.perf_counter()
-    result = converter(pdf, options)
-    seconds = round(time.perf_counter() - started, 1)
+    # Write to a temp file first so a crash never leaves a half-written JSON behind.
+    out_dir.mkdir(parents=True, exist_ok=True)
+    tmp_file = out_file.with_suffix(".tmp")
+    result.document.save_as_json(tmp_file, image_mode=ImageRefMode.PLACEHOLDER)
+    tmp_file.replace(out_file)
 
-    status = str(getattr(result.status, "value", result.status))
-    errors = [str(getattr(e, "error_message", e)) for e in result.errors]
-    if status not in ("success", "partial_success"):
-        raise RuntimeError(f"docling failed on {pdf.name} ({status}): {errors[:3]}")
-    if status == "partial_success":
-        log.warning("partial parse of %s: %s", pdf.name, errors[:3])
-
-    from docling_core.types.doc.base import ImageRefMode
-
-    tmp_doc = doc_path.with_name(f".{doc_path.name}.tmp")
-    # Placeholders instead of embedded page images keep each file to a few MB.
-    result.document.save_as_json(tmp_doc, image_mode=ImageRefMode.PLACEHOLDER)
-    os.replace(tmp_doc, doc_path)
-
-    meta = ParseMeta(
-        source_file=pdf.name,
-        source_sha256=sha,
-        docling_version=docling_version(),
-        options=options,
-        options_fingerprint=options.fingerprint(),
-        status=status,
-        num_pages=len(result.document.pages),
-        seconds=seconds,
-        parsed_at=datetime.now(UTC),
-        errors=errors,
-    )
-    _atomic_write_text(meta_path, meta.model_dump_json(indent=2))
-    log.info("parsed  %s: %d pages in %.0fs", pdf.name, meta.num_pages, seconds)
-    return "parsed"
+    pages_done = len(result.document.pages)
+    print(f"done   {pdf.name}: {pages_done} pages in {time.time() - start:.0f}s")
+    return True
 
 
-def load_parsed(pdf_stem: str, processed_dir: Path) -> DoclingDocument:
-    """Load a cached DoclingDocument (used by the later ingestion steps)."""
-    from docling_core.types.doc.document import DoclingDocument
-
-    return DoclingDocument.load_from_json(processed_dir / f"{pdf_stem}{DOC_SUFFIX}")
+def load_parsed(pdf_stem: str, out_dir: Path = PROCESSED_DIR) -> DoclingDocument:
+    """Read a parsed document back (the next ingestion steps start here)."""
+    return DoclingDocument.load_from_json(out_dir / f"{pdf_stem}.json")
 
 
-def summarise(processed_dir: Path) -> list[dict[str, Any]]:
-    """One row per cached document, for a quick look at what has been parsed."""
-    rows = []
-    for meta_path in sorted(processed_dir.glob(f"*{META_SUFFIX}")):
-        meta = read_meta(meta_path)
-        if meta:
-            rows.append(
-                json.loads(
-                    meta.model_dump_json(include={"source_file", "status", "num_pages", "seconds"})
-                )
-            )
-    return rows
+def find_pdfs(raw_dir: Path, company: str | None = None, fy: str | None = None) -> list[Path]:
+    """PDFs named <company>_<doctype>_<fy>.pdf, optionally filtered by company and year."""
+    pdfs = []
+    for pdf in sorted(raw_dir.glob("*.pdf")):
+        parts = pdf.stem.split("_")  # e.g. ["tcs", "annual-report", "fy2025"]
+        if company and parts[0] != company.lower():
+            continue
+        if fy and parts[-1] != fy.lower():
+            continue
+        pdfs.append(pdf)
+    return pdfs
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Parse annual-report PDFs with Docling.")
+    parser.add_argument("--company", help="company slug, e.g. tcs")
+    parser.add_argument("--fy", help="fiscal year, e.g. fy2025")
+    parser.add_argument("--pages", help="only these pages, e.g. 1-10 (for quick trials)")
+    parser.add_argument("--force", action="store_true", help="parse again even if done")
+    parser.add_argument("--out-dir", type=Path, default=PROCESSED_DIR)
+    args = parser.parse_args()
+
+    pages = None
+    if args.pages:
+        first, _, last = args.pages.partition("-")
+        pages = (int(first), int(last or first))
+
+    pdfs = find_pdfs(RAW_DIR, args.company, args.fy)
+    print(f"{len(pdfs)} PDF(s) to check")
+
+    converter = make_converter()
+    for pdf in pdfs:
+        parse_pdf(pdf, args.out_dir, converter, pages, args.force)
+
+
+if __name__ == "__main__":
+    main()

@@ -16,15 +16,19 @@ data/raw/*.pdf -> parsers/ (Docling) -> chunking/ -> embed -> loaders/
 
 ## Step 1: parse (built)
 
+`ingestion/parsers/pdf_parser.py` turns each PDF in `data/raw/` into `data/processed/<name>.json`, a Docling document holding text, headings and tables with their page numbers. A PDF whose JSON file already exists is skipped; `--force` parses it again.
+
+Run these from the repo root:
+
 ```bash
-uv run python -m ingestion.parse --company ofss --fy fy2025 --pages 1-10   # quick trial
-uv run python -m ingestion.parse                                          # all of data/raw/
-uv run python -m ingestion.parse --status                                 # what is cached
+uv run python -m ingestion.parsers.pdf_parser                              # all PDFs
+uv run python -m ingestion.parsers.pdf_parser --company tcs --fy fy2025    # one report
+uv run python -m ingestion.parsers.pdf_parser --company ofss --pages 1-10 --out-dir /tmp/trial   # quick trial
 ```
 
-Each PDF becomes `data/processed/<stem>.docling.json` (the full DoclingDocument with page numbers and tables) and `<stem>.meta.json` (hash, Docling version, options, timing). A PDF is parsed again only when its sha256, the Docling version or the options change, or with `--force`. OCR is off because the reports are digital PDFs, and tables use TableFormer's accurate mode.
+Point `--pages` trials at a separate `--out-dir`. A partial file in `data/processed/` would otherwise be skipped by the full run.
 
-On CPU, parsing runs at about 1.2–1.7 s per page, so the full corpus (about 11,000 pages) takes several hours. Run it once (overnight works) and let the cache carry the later steps. Load a cached document with `ingestion.parsers.pdf_parser.load_parsed(stem, dir)`.
+Parsing takes about 1-2 s per page on CPU, so all 30 reports (11,241 pages) take roughly 4-8 hours. Run it once (overnight works) and re-run it if it stops; finished reports are skipped. The next steps read the results with `load_parsed("<name>")`.
 
 ## Rules
 
