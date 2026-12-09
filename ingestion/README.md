@@ -52,6 +52,30 @@ uv run python -m ingestion.cleaning.clean_pages --company tcs --fy fy2025   # on
 
 Each report takes about a minute, mostly loading the Docling JSON. Reports already cleaned are skipped; `--force` cleans them again, for example after changing a rule.
 
+## Step 3: chunk (built)
+
+`ingestion/chunking/chunker.py` reads each `data/interim/<name>.jsonl` and writes `data/chunks/<name>.jsonl`, one chunk per line, ready to embed:
+
+```json
+{"id": "f46fe088-...", "doc": "tcs_annual-report_fy2025", "company": "tcs", "fiscal_year": "FY2025",
+ "section": "mdna", "heading": "Overview of the Industry", "kind": "text",
+ "page_start": 82, "page_end": 82, "tokens": 273,
+ "text": "TCS FY2025 | Management Discussion and Analysis | Overview of the Industry\nThe year 2024 began ..."}
+```
+
+- **Text:** blocks are packed in reading order to about 350 tokens. A section change always starts a new chunk; a heading does too once the chunk has 100 tokens (minor headings stay inline). A short last block is repeated at the start of the next chunk.
+- **Tables:** one table per chunk. Docling's padding is removed first (its `|-------|` separator rows cost one token per dash), and a table over 480 tokens is split by rows, repeating its header row.
+- **Context line:** every chunk starts with `<Company> <FY> | <Section> | <Heading>`, so a paragraph that never names the company still matches "Infosys risks".
+- **Stable IDs:** a UUID made from the document, the chunk's position and its text. Rerunning gives the same IDs, so loading into Qdrant overwrites points instead of duplicating them.
+- Tokens are counted with the `BAAI/bge-small-en-v1.5` tokenizer (downloaded on first run), the model that embeds the chunks in step 5. It reads at most 512 tokens.
+
+```bash
+uv run python -m ingestion.chunking.chunker                             # all reports
+uv run python -m ingestion.chunking.chunker --company tcs --fy fy2025   # one report
+```
+
+All 30 reports take under a minute: about 47,000 chunks (30k text, 18k table), median 195 tokens. About 0.5% are over 512 tokens, all tables with a single huge row; the model truncates those.
+
 ## Known report quirks
 
 Found by surveying all 30 parsed reports (Dec 2026). Step 2 (cleaning and section tagging) and Step 4 (tables) must handle these.

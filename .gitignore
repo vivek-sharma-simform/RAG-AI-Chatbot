@@ -18,6 +18,8 @@ data/processed/*
 !data/processed/.gitkeep
 data/interim/*
 !data/interim/.gitkeep
+data/chunks/*
+!data/chunks/.gitkeep
 
 # Eval and tool output
 evals/results/
