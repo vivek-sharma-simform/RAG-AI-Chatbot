@@ -76,6 +76,67 @@ uv run python -m ingestion.chunking.chunker --company tcs --fy fy2025   # one re
 
 All 30 reports take under a minute: about 47,000 chunks (30k text, 18k table), median 195 tokens. About 0.5% are over 512 tokens, all tables with a single huge row; the model truncates those.
 
+## Step 4a: tables into Postgres (built)
+
+`ingestion/loaders/tables_to_postgres.py` loads every table from `data/interim/` into Postgres, so the agent can take numbers from SQL instead of from model memory.
+
+| Table | One row per | Key columns |
+| --- | --- | --- |
+| `report_tables` | table | `doc`, `company`, `fiscal_year`, `section`, `page`, `heading`, `unit`, `markdown` |
+| `table_cells` | number in a table | `company`, `fiscal_year`, `section`, `page`, `row_label`, `column_label`, `period`, `value`, `value_text`, `is_percent`, `unit` |
+
+- **Numbers:** `2,55,324` becomes 255324, `(1,234)` becomes -1234, and `13.3%` is stored with `is_percent`. Dashes, blanks and text cells are skipped, and so is the "Note" column.
+- **Row label:** the first cell with words in it, skipping enumerators like `I`, `(a)` and `1.` (HCLTech and Tech Mahindra put roman numerals in the first column).
+- **Period:** the fiscal year a column is about, read from its header (`Year ended March 31, 2025`, `As at 31 March 2024`, `FY 2024-25`, `FY25` all work). If the header names only one year, every column gets it. About 57% of numbers get a period; the rest sit under headers like "Total" or "India".
+- **Unit:** taken from the table's header row, its heading or a short line just above it (`(₹ crore)`). Otherwise financial-statement tables get the report's main unit. Values are stored as printed, never converted. Percentages have no unit, and per-share rows (EPS) carry the table's unit even though they are in ₹; step 4b fixes that for the headline metrics.
+- **Idempotent:** each report is replaced in one transaction (delete, then insert). A report already loaded is skipped; `--force` reloads it.
+
+```bash
+docker compose -f infra/docker/docker-compose.yml up -d                     # Postgres on port 5433
+uv run python -m ingestion.loaders.tables_to_postgres                       # all reports
+uv run python -m ingestion.loaders.tables_to_postgres --company tcs --fy fy2025 --force
+```
+
+All 30 reports load in about 10 seconds: 13,604 tables and 212,538 numbers. For example, as the agent's read-only user:
+
+```sql
+SELECT page, period, value, unit FROM table_cells
+WHERE company = 'tcs' AND fiscal_year = 'FY2025' AND section = 'fin_consolidated'
+  AND row_label ILIKE 'revenue from operations%';   -- p182: FY2025 255324 crore, FY2024 240893 crore
+```
+
+## Step 4b: headline metrics (built)
+
+`ingestion/loaders/financial_metrics.py` reads `table_cells` and writes `financial_metrics`: 12 headline numbers per company, fiscal year and basis (`standalone` or `consolidated`), each with the page it came from. This is what the SQL tool should query for "What was TCS revenue in FY2024?".
+
+Metrics: `revenue_from_operations`, `other_income`, `total_income`, `employee_benefits_expense`, `finance_costs`, `depreciation_amortisation`, `total_expenses`, `profit_before_tax`, `tax_expense`, `net_profit`, `eps_basic`, `eps_diluted`. Amounts are in the report's unit (`crore` or `million`); EPS is in `rupees`.
+
+- **Finding the statement:** in each financial section, the earliest table holding most of revenue, total income, total expenses, profit before tax and profit for the year. The table on the next page is read too, because the statement often continues there (EPS usually does).
+- **Reading rows:** the first row whose label matches a metric wins. Rows saying "continuing" or "discontinued" are skipped (we want totals), and so are "As at" columns, which belong to a balance sheet printed beside the P&L. For EPS the *last* match in its table wins, since a split EPS block ends with the total, and values over 5,000 are skipped (Wipro labels the share count "Basic" too). TCS's single "Basic and diluted" row fills both.
+- **Two values per year:** each report gives its own year and the prior year (`comparative = true`). The run prints every year where they differ by more than rounding. Of 55 such cases, all checked so far are real restatements: Wipro's 1:1 bonus issue and Coforge's stock split (EPS), mergers (Tech Mahindra FY2024, Wipro FY2025 and Coforge FY2025 standalone), Coforge's discontinued operations and Persistent's restated FY2025. For "as reported" figures use `NOT comparative`.
+- **Idempotent:** every run rebuilds the whole table in one transaction.
+
+```bash
+uv run python -m ingestion.loaders.financial_metrics --dry-run   # print counts and disagreements only
+uv run python -m ingestion.loaders.financial_metrics
+```
+
+```sql
+SELECT value, unit, doc, page FROM financial_metrics
+WHERE company = 'tcs' AND fiscal_year = 'FY2025' AND basis = 'consolidated'
+  AND metric = 'revenue_from_operations' AND NOT comparative;   -- 255324 crore, p182
+```
+
+Coverage: 1,226 values. 54 of the 60 report-and-basis pairs have their own year; 34 have all 12 metrics. Spot checks against published results (TCS, Infosys, HCLTech, Wipro, Tech Mahindra, Persistent, LTIMindtree, Mphasis, OFSS, Coforge revenue and profit) all match. Known gaps:
+
+| Gap | Cause |
+| --- | --- |
+| HCLTech FY2024 (both bases) | Scrambled font in the PDF (see the quirks below); the standalone one is only partly read |
+| Wipro FY2026 consolidated | Not found under `fin_consolidated`; that section holds the BRSR tables instead (a step 2 tagging gap) |
+| OFSS FY2025 consolidated (own year) | Docling merged the Notes column with both year columns, so the current year can't be dated |
+| LTIMindtree FY2025, Coforge FY2025 and Mphasis FY2025 consolidated revenue | Revenue row merged into the table header |
+| Tax expense for Infosys and LTIMindtree | They print only current and deferred tax, no total row |
+
 ## Known report quirks
 
 Found by surveying all 30 parsed reports (Dec 2026). Step 2 (cleaning and section tagging) and Step 4 (tables) must handle these.
@@ -114,8 +175,9 @@ Where the main report's contents page is: HCLTech p23/53/25 (FY2024/25/26), Tech
 **Other quirks.**
 
 - Wipro FY2026 has three sets of financial statements: Ind AS consolidated, Ind AS standalone and IFRS consolidated. Tag the accounting standard as well as standalone vs consolidated.
-- Mphasis FY2024 page 244 is a Kannada newspaper notice whose text extracts as garbled characters (`¨ÉAUÀ¼ÀÆgÀÄ`). It is the only garbled page in the corpus. Drop it.
-- Units differ: OFSS reports in ₹ million, while HCLTech and most others use ₹ crore. Store the unit with every table row in Step 4.
+- Mphasis FY2024 page 244 is a Kannada newspaper notice whose text extracts as garbled characters (`¨ÉAUÀ¼ÀÆgÀÄ`). Drop it.
+- HCLTech FY2024's financial statements (pages 201-382) use a font with every character shifted by 29 code points: `)LQDQFLDO OLDELOLWLHV` is "Financial liabilities". Numbers are intact but many labels are scrambled. No other report has this. Not fixed yet; the fix belongs in step 2 (shift a word back when the result is a word seen in the other reports).
+- Units differ: TCS, Infosys and HCLTech report in ₹ crore; Wipro, Tech Mahindra, LTIMindtree, Persistent, Coforge (`Mn`), Mphasis and OFSS in ₹ million. Most tables don't state the unit themselves (it is in a line above or in the page header), so step 4 falls back to the report's main unit.
 - LTIMindtree is renamed LTM in later filings (the NSE symbol `LTM`); keep the slug `ltimindtree`.
 
 ## Rules
