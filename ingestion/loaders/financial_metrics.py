@@ -164,6 +164,21 @@ def disagreements(metrics: list[dict[str, Any]]) -> list[tuple[dict[str, Any], d
     return pairs
 
 
+def save(conn: psycopg.Connection, metrics: list[dict[str, Any]]) -> None:
+    """Replace the whole financial_metrics table in one transaction."""
+    conn.execute(SCHEMA)
+    with conn.transaction():
+        conn.execute("DELETE FROM financial_metrics")
+        with conn.cursor() as cur:
+            cur.executemany(
+                "INSERT INTO financial_metrics (company, fiscal_year, basis, metric, value,"
+                " unit, doc, page, row_label, comparative) VALUES (%(company)s,"
+                " %(fiscal_year)s, %(basis)s, %(metric)s, %(value)s, %(unit)s, %(doc)s,"
+                " %(page)s, %(row_label)s, %(comparative)s)",
+                metrics,
+            )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--dry-run", action="store_true", help="print, don't write")
@@ -176,19 +191,8 @@ def main() -> None:
             print(f"  {own['company']} {own['fiscal_year']} {own['basis']} {own['metric']}:"
                   f" {own['value']} (p{own['page']}) vs {later['value']}"
                   f" in {later['doc']} (p{later['page']})")  # fmt: skip
-        if args.dry_run:
-            return
-        conn.execute(SCHEMA)
-        with conn.transaction():
-            conn.execute("DELETE FROM financial_metrics")
-            with conn.cursor() as cur:
-                cur.executemany(
-                    "INSERT INTO financial_metrics (company, fiscal_year, basis, metric, value,"
-                    " unit, doc, page, row_label, comparative) VALUES (%(company)s,"
-                    " %(fiscal_year)s, %(basis)s, %(metric)s, %(value)s, %(unit)s, %(doc)s,"
-                    " %(page)s, %(row_label)s, %(comparative)s)",
-                    metrics,
-                )
+        if not args.dry_run:
+            save(conn, metrics)
 
 
 if __name__ == "__main__":

@@ -157,6 +157,26 @@ uv run python -m ingestion.loaders.chunks_to_qdrant --query "employee attrition"
 
 Embedding runs on the CPU at about 7 chunks a second (PyTorch and fastembed's ONNX build are equally fast here), so all 47,000 chunks take about 1.5 hours the first time. Each report is saved as it finishes, so an interrupted run picks up where it stopped.
 
+## Step 6: one command for the whole pipeline (built)
+
+`ingestion/run.py` runs steps 1 to 5 for every PDF in `data/raw/` and redoes only what changed:
+
+| Step | Reruns when |
+| --- | --- |
+| parse, clean, chunk | the output file is missing or older than its input (a replaced PDF flows all the way through) |
+| tables and metrics into Postgres | every run: about 10 seconds, and each report is replaced, never added |
+| chunks into Qdrant | the chunk file's SHA-256 differs from the `doc_hash` on the report's points |
+
+After changing a step's code, `--from <step>` redoes that step and the ones after it. With `--from chunk`, Qdrant still re-embeds only reports whose chunks actually changed; `--from load` re-embeds everything.
+
+```bash
+uv run python -m ingestion.run                              # all reports, only what changed
+uv run python -m ingestion.run --company tcs --fy fy2025    # one report
+uv run python -m ingestion.run --from clean                 # e.g. after fixing the cleaner
+```
+
+With nothing changed, one report takes about 20 seconds (mostly loading the models). Rerunning adds no duplicates: TCS FY2025 still has 1,337 points for its 1,337 chunks, and Postgres still holds 13,604 tables, 212,538 numbers and 1,226 metrics.
+
 ## Known report quirks
 
 Found by surveying all 30 parsed reports (Dec 2026). Step 2 (cleaning and section tagging) and Step 4 (tables) must handle these.
