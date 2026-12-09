@@ -137,6 +137,26 @@ Coverage: 1,226 values. 54 of the 60 report-and-basis pairs have their own year;
 | LTIMindtree FY2025, Coforge FY2025 and Mphasis FY2025 consolidated revenue | Revenue row merged into the table header |
 | Tax expense for Infosys and LTIMindtree | They print only current and deferred tax, no total row |
 
+## Step 5: chunks into Qdrant (built)
+
+`ingestion/loaders/chunks_to_qdrant.py` embeds every chunk in `data/chunks/` and upserts it into the Qdrant collection `report_chunks`, one point per chunk, using the chunk's stable ID.
+
+- **Two vectors per point**, for hybrid search:
+  - `dense`: `BAAI/bge-small-en-v1.5` (384 dimensions, cosine). Finds passages by meaning. Queries get bge's "Represent this sentence for searching relevant passages: " prefix; passages don't.
+  - `bm25`: word counts from fastembed's `Qdrant/bm25` (stemmed, stop words removed). Qdrant applies IDF at query time. Finds exact words such as "attrition" or "FY2025" that the dense model blurs.
+- **Payload:** the chunk's text and metadata (`doc`, `company`, `fiscal_year`, `section`, `heading`, `kind`, `page_start`, `page_end`) plus `doc_hash`. `doc`, `company`, `fiscal_year`, `section` and `kind` are indexed for filtering.
+- **Idempotent:** `doc_hash` is the SHA-256 of the report's chunk file. A report whose points already carry that hash is skipped; otherwise its old points are deleted and the new ones written. `--force` reloads.
+- **Search:** the top 20 by each vector (same filters on both) are fused with reciprocal rank fusion (RRF). There is no reranker yet; that comes with the agent's retrieval node.
+
+```bash
+docker compose -f infra/docker/docker-compose.yml up -d                     # Qdrant on port 6333
+uv run python -m ingestion.loaders.chunks_to_qdrant                         # all reports
+uv run python -m ingestion.loaders.chunks_to_qdrant --company tcs --fy fy2025 --force
+uv run python -m ingestion.loaders.chunks_to_qdrant --query "employee attrition" --company tcs --fy fy2025
+```
+
+Embedding runs on the CPU at about 7 chunks a second (PyTorch and fastembed's ONNX build are equally fast here), so all 47,000 chunks take about 1.5 hours the first time. Each report is saved as it finishes, so an interrupted run picks up where it stopped.
+
 ## Known report quirks
 
 Found by surveying all 30 parsed reports (Dec 2026). Step 2 (cleaning and section tagging) and Step 4 (tables) must handle these.
