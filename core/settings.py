@@ -15,6 +15,9 @@ class Settings(BaseSettings):
     groq_api_key: SecretStr | None = None
     gemini_api_key: SecretStr | None = None
     openrouter_api_key: SecretStr | None = None
+    # LiteLLM model names. The judge must be a different model family from the generator.
+    generator_model: str = "groq/openai/gpt-oss-120b"
+    judge_model: str = "gemini/gemini-3.5-flash-lite"
 
     # Vector DB
     qdrant_url: str = "http://localhost:6333"

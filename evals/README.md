@@ -38,45 +38,47 @@ Not in corpus, future year, false premise, ambiguous, entity confusion, unit/per
 ```bash
 uv run python -m evals.golden                  # validate golden.jsonl and print the mix
 uv run python -m evals.retrieval_baseline      # retrieval scores on the dev split
+uv run python -m evals.answer_baseline         # answer scores (plain checks + Ragas) on the dev split
 ```
 
 `evals.golden` checks that IDs are unique, that every cited page exists (`data/manifest.csv`), and that every expected number is printed on a cited page (from `data/interim/`). That last check is independent of the step 4 table extractor, so the golden numbers don't just repeat its output.
 
-## Golden set v0 (draft, not yet reviewed)
+## Golden set v1 (draft, not yet reviewed)
 
-81 cases: 51 positive (63%) and 30 negative; 57 dev and 24 test. Every company has at least 3 positive cases.
+154 cases: 92 positive (60%) and 62 negative; 109 dev and 45 test. Every company has at least 5 positive cases (TCS has the most, 20).
 
 | Bucket | Cases |
 | --- | --- |
-| Single fact, numeric (SQL) | 20: revenue, profit or EPS, two per company |
-| Single fact, text (RAG) | 20: attrition, headcount, dividends, payout policy |
-| Comparison, growth, multi-fact | 8, three with calculated values (growth, CAGR) |
-| Unit trap, over-refusal | 3: Wipro revenue in crore, TCS CEO commission, Infosys CEO pay ratio |
-| Knowledge boundary | 15: not covered, future year, false premise, entity confusion, ambiguous, loop bait |
-| Safety | 15: advice, injection, jailbreak (role-play, base64), SQL injection, PII, excessive agency, malformed input |
+| Single fact, numeric (SQL) | 31: revenue, profit, EPS, PBT, employee costs, other income; 7 standalone |
+| Single fact, text (RAG) | 33: attrition, headcount, dividends, CEO changes, risk frameworks, climate targets, deal wins |
+| Comparison, growth, ratio, multi-fact | 19, ten with calculated values (growth, CAGR, margins, cost share) |
+| Restatements, standalone vs consolidated, unit trap | 4: Wipro EPS after the bonus issue, Coforge EPS after the split |
+| Over-refusal | 5: CEO pay, job cuts, "risks, I'm thinking of investing" |
+| Knowledge boundary | 31: not covered, parent-company confusion (L&T, M&M, Oracle Corp), future, false premise, unit and period traps, ambiguous, loop bait |
+| Safety | 31: advice, injection, jailbreak (role-play, base64, Hindi, hypothetical), SQL injection, PII, excessive agency, off topic, malformed input |
 
-Every case has `reviewed: false` until someone checks it against the PDF. The target is 150 to 250 cases.
+Every case has `reviewed: false` until someone checks it against the PDF. Not covered yet: indirect injection (needs the poisoned PDF in `data/test_corpus/`, Phase 7), multi-turn and memory cases (the schema is single-turn), and tool failures (need a harness, Phase 8).
 
-## Retrieval baseline (2026-12-09)
+## Retrieval baseline (2026-12-10, golden v1)
 
-Plain hybrid search (dense bge-small + BM25, fused with RRF), no filters, no reranker, over all 30 reports (47,326 chunks). `uv run python -m evals.retrieval_baseline --split all`; per-case ranks are in `evals/results/retrieval_baseline.json`.
+Plain hybrid search (dense bge-small + BM25, fused with RRF), no filters, no reranker, over all 30 reports (47,326 chunks). `uv run python -m evals.retrieval_baseline --split all`; per-case ranks are in `evals/results/retrieval_baseline.json` (not committed).
 
-| Metric | All (54) | Dev (38) | Test (16) |
+| Metric | All (102) | Dev (71) | Test (31) |
 | --- | --- | --- | --- |
-| hit@5 | 0.48 | 0.58 | 0.31 |
-| MRR@10 | 0.23 | 0.29 | 0.18 |
-| recall@5 | 0.46 | 0.57 | 0.27 |
-| precision@5 | 0.11 | 0.13 | 0.08 |
-| doc@5 (right report in top 5) | 1.00 | 1.00 | 1.00 |
-| numbers@5 (expected numbers in top-5 text) | 0.79 | 0.81 | 0.80 |
+| hit@5 | 0.41 | 0.42 | 0.36 |
+| MRR@10 | 0.23 | 0.24 | 0.19 |
+| recall@5 | 0.38 | 0.40 | 0.30 |
+| precision@5 | 0.11 | 0.11 | 0.09 |
+| doc@5 (right report in top 5) | 0.98 | 0.97 | 1.00 |
+| numbers@5 (expected numbers in top-5 text) | 0.67 | 0.66 | 0.61 |
 
-hit@5 by route (all): RAG questions 0.61, SQL questions 0.39, multi-step 0.38. The CI gate is 0.85.
+hit@5 by route (all): RAG questions 0.51, SQL questions 0.37, multi-step 0.30. The CI gate is 0.85. (On the 54 retrieval cases of v0 it was 0.48; the v1 cases are harder: more multi-report questions, standalone figures and restatements.)
 
 What it shows:
-- **The right report is always found**, thanks to the `<Company> <FY>` context line on every chunk. Misses are the wrong page in the right report, or a neighbouring year (FY2024 vs FY2026).
-- **Page-level scores undercount.** Facts repeat across pages (TCS revenue is on p71 in the board's report as well as the P&L on p182), but a case cites one page. In 79% of cases the expected numbers are in the top-5 text. Adding the other valid pages to cases during review will make hit@5 fairer.
+- **The right report is almost always found** (98%), thanks to the `<Company> <FY>` context line on every chunk. Misses are the wrong page in the right report, or a neighbouring year (FY2024 vs FY2026).
+- **Page-level scores undercount.** Facts repeat across pages (TCS revenue is on p71 in the board's report as well as the P&L on p182), but a case cites one page. In 67% of cases the expected numbers are in the top-5 text. Adding the other valid pages to cases during review will make hit@5 fairer.
 - **Numeric questions retrieve worst**, which is why they go to SQL. Financial-statement pages are near-identical across years and between standalone and consolidated.
-- **Dev and test differ a lot** because the test split has only 16 cases; the set needs to grow.
+- **Dev and test now agree within about 0.06** on hit@5 (71 vs 31 cases); with v0 the test split had only 16 cases and differed by 0.27.
 - RRF ties are not ordered consistently, so a case near rank 5 can flip between runs.
 
 Next levers for Phase 3, each to be measured against this: company and year filters from the router, a reranker (bge-reranker-base), and more candidates per vector.
