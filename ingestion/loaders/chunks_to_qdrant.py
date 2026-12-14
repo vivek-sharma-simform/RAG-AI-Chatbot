@@ -11,6 +11,9 @@ The payload holds the chunk's text and metadata (company, fiscal_year, section, 
 `doc_hash`, the hash of the chunk file. A report whose points already carry the current hash
 is skipped; otherwise its old points are deleted and the new ones upserted.
 
+Both models run locally: qdrant-client embeds any `models.Document` with fastembed, so this
+file has no embedding code.
+
     uv run python -m ingestion.loaders.chunks_to_qdrant                       # all reports
     uv run python -m ingestion.loaders.chunks_to_qdrant --company tcs --fy fy2025 --force
     uv run python -m ingestion.loaders.chunks_to_qdrant --query "TCS attrition" --company tcs
@@ -20,13 +23,9 @@ import argparse
 import hashlib
 import json
 import time
-from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
 
-from fastembed import SparseTextEmbedding
 from qdrant_client import QdrantClient, models
-from sentence_transformers import SentenceTransformer
 
 from core.settings import get_settings
 
@@ -35,34 +34,23 @@ DENSE_MODEL = "BAAI/bge-small-en-v1.5"
 SPARSE_MODEL = "Qdrant/bm25"
 # bge v1.5 wants this prefix on queries only, never on passages.
 QUERY_PREFIX = "Represent this sentence for searching relevant passages: "
-BATCH = 64
+BATCH = 256
 FILTER_FIELDS = ("doc", "company", "fiscal_year", "section", "kind")
 
 
-class Encoder:
-    """Both embedding models, loaded once."""
+def connect() -> QdrantClient:
+    settings = get_settings()
+    api_key = settings.qdrant_api_key.get_secret_value() if settings.qdrant_api_key else None
+    return QdrantClient(url=settings.qdrant_url, api_key=api_key)
 
-    def __init__(self) -> None:
-        self.dense = SentenceTransformer(DENSE_MODEL)
-        self.sparse = SparseTextEmbedding(SPARSE_MODEL)
 
-    def passages(self, texts: list[str]) -> list[dict[str, Any]]:
-        dense = self.dense.encode(texts, batch_size=BATCH, normalize_embeddings=True)
-        sparse = self.sparse.embed(texts, batch_size=BATCH)
-        return [
-            {
-                "dense": d.tolist(),
-                "bm25": models.SparseVector(indices=s.indices.tolist(), values=s.values.tolist()),
-            }
-            for d, s in zip(dense, sparse, strict=True)
-        ]
-
-    def query(self, text: str) -> tuple[list[float], models.SparseVector]:
-        dense = self.dense.encode(QUERY_PREFIX + text, normalize_embeddings=True)
-        sparse = next(iter(self.sparse.query_embed(text)))
-        return dense.tolist(), models.SparseVector(
-            indices=sparse.indices.tolist(), values=sparse.values.tolist()
-        )
+def vectors(text: str, query: bool = False) -> dict[str, models.Document]:
+    """Both vectors of a text, as Documents that qdrant-client embeds on upsert or search."""
+    dense = QUERY_PREFIX + text if query else text
+    return {
+        "dense": models.Document(text=dense, model=DENSE_MODEL),
+        "bm25": models.Document(text=text, model=SPARSE_MODEL),
+    }
 
 
 def ensure_collection(client: QdrantClient) -> None:
@@ -90,12 +78,7 @@ def loaded_hash(client: QdrantClient, doc: str) -> str | None:
     return points[0].payload.get("doc_hash") if points and points[0].payload else None
 
 
-def batches(items: list[dict[str, Any]], size: int) -> Iterator[list[dict[str, Any]]]:
-    for start in range(0, len(items), size):
-        yield items[start : start + size]
-
-
-def load_file(client: QdrantClient, encoder: Encoder, in_file: Path, force: bool) -> int:
+def load_file(client: QdrantClient, in_file: Path, force: bool) -> int:
     """Embed and upsert one report's chunks; return how many were written (0 if skipped)."""
     raw = in_file.read_bytes()
     doc_hash = hashlib.sha256(raw).hexdigest()
@@ -107,24 +90,22 @@ def load_file(client: QdrantClient, encoder: Encoder, in_file: Path, force: bool
 
     started = time.perf_counter()
     client.delete(COLLECTION, points_selector=models.FilterSelector(filter=doc_filter(doc)))
-    for batch in batches(chunks, 256):
-        vectors = encoder.passages([c["text"] for c in batch])
-        points = [
-            models.PointStruct(
-                id=c["id"],
-                vector=v,
-                payload={k: c[k] for k in c if k != "id"} | {"doc_hash": doc_hash},
-            )
-            for c, v in zip(batch, vectors, strict=True)
-        ]
-        client.upsert(COLLECTION, points=points)
+    points = [
+        models.PointStruct(
+            id=c["id"],
+            vector=vectors(c["text"]),
+            payload={k: v for k, v in c.items() if k != "id"} | {"doc_hash": doc_hash},
+        )
+        for c in chunks
+    ]
+    for start in range(0, len(points), BATCH):
+        client.upsert(COLLECTION, points=points[start : start + BATCH])
     print(f"{doc}: {len(chunks)} chunks in {time.perf_counter() - started:.0f}s")
     return len(chunks)
 
 
 def search(
     client: QdrantClient,
-    encoder: Encoder,
     query: str,
     company: str | None = None,
     fiscal_year: str | None = None,
@@ -137,12 +118,11 @@ def search(
         if value
     ]
     where = models.Filter(must=conditions) if conditions else None
-    dense, sparse = encoder.query(query)
     return client.query_points(
         COLLECTION,
         prefetch=[
-            models.Prefetch(query=dense, using="dense", filter=where, limit=20),
-            models.Prefetch(query=sparse, using="bm25", filter=where, limit=20),
+            models.Prefetch(query=doc, using=name, filter=where, limit=20)
+            for name, doc in vectors(query, query=True).items()
         ],
         query=models.FusionQuery(fusion=models.Fusion.RRF),
         limit=limit,
@@ -158,14 +138,11 @@ def main() -> None:
     parser.add_argument("--query", help="search instead of loading")
     args = parser.parse_args()
 
-    settings = get_settings()
-    api_key = settings.qdrant_api_key.get_secret_value() if settings.qdrant_api_key else None
-    client = QdrantClient(url=settings.qdrant_url, api_key=api_key)
-    encoder = Encoder()
+    client = connect()
 
     if args.query:
         fy = args.fy.upper() if args.fy else None
-        for hit in search(client, encoder, args.query, args.company, fy):
+        for hit in search(client, args.query, args.company, fy):
             p = hit.payload or {}
             print(f"{hit.score:.3f}  {p['doc']} p{p['page_start']}  {p['text'][:150]!r}")
         return
@@ -175,7 +152,7 @@ def main() -> None:
     files = sorted(args.in_dir.glob(pattern))
     if not files:
         raise SystemExit(f"no chunk files match {args.in_dir / pattern}")
-    total = sum(load_file(client, encoder, f, args.force) for f in files)
+    total = sum(load_file(client, f, args.force) for f in files)
     count = client.count(COLLECTION).count
     print(f"wrote {total} chunks; collection now holds {count}")
 

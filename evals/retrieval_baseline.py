@@ -31,11 +31,10 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from qdrant_client import QdrantClient
+import pandas as pd
 
-from core.settings import get_settings
 from evals.golden import GoldenCase, Source, load, printed
-from ingestion.loaders.chunks_to_qdrant import Encoder, search
+from ingestion.loaders.chunks_to_qdrant import connect, search
 
 OUT = Path("evals/results/retrieval_baseline.json")
 
@@ -77,30 +76,16 @@ def main() -> None:
     args = parser.parse_args()
 
     cases = [c for c in load() if c.expected_sources and args.split in ("all", c.split)]
-    settings = get_settings()
-    api_key = settings.qdrant_api_key.get_secret_value() if settings.qdrant_api_key else None
-    client = QdrantClient(url=settings.qdrant_url, api_key=api_key)
-    encoder = Encoder()
+    client = connect()
+    rows = [score(c, [p.payload or {} for p in search(client, c.query, limit=10)]) for c in cases]
 
-    rows = []
-    for case in cases:
-        points = search(client, encoder, case.query, limit=10)
-        rows.append(score(case, [p.payload or {} for p in points]))
-
+    df = pd.DataFrame(rows)
     metrics = ["hit@5", "mrr@10", "recall@5", "precision@5", "doc@5", "numbers@5"]
-    summary = {}
-    for m in metrics:
-        values = [float(r[m]) for r in rows if r[m] is not None]
-        summary[m] = round(sum(values) / len(values), 3)
-    with_numbers = sum(r["numbers@5"] is not None for r in rows)
-    print(f"{len(rows)} cases ({args.split} split; {with_numbers} with numbers)")
-    for m in metrics:
-        print(f"  {m:12} {summary[m]:.3f}")
-    by_route = {}
-    for route in sorted({r["route"] for r in rows}):
-        group = [r for r in rows if r["route"] == route]
-        by_route[route] = round(sum(r["hit@5"] for r in group) / len(group), 3)
-        print(f"  hit@5 for {route} questions: {by_route[route]:.3f} ({len(group)} cases)")
+    summary = df[metrics].astype(float).mean().round(3).to_dict()  # NaN (no numbers) skipped
+    by_route = df.groupby("route")["hit@5"].mean().round(3).to_dict()
+    print(f"{len(df)} cases ({args.split} split; {df['numbers@5'].notna().sum()} with numbers)")
+    print(pd.Series(summary).to_string())
+    print(df.groupby("route")["hit@5"].agg(["mean", "size"]).round(3).to_string())
     for r in rows:
         if not r["hit@5"]:
             print(f"  miss {r['id']}: {r['query'][:70]!r} -> {r['top5'][0]}")

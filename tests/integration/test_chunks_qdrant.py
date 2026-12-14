@@ -9,7 +9,6 @@ from qdrant_client import QdrantClient
 from core.settings import get_settings
 from ingestion.loaders.chunks_to_qdrant import (
     COLLECTION,
-    Encoder,
     doc_filter,
     ensure_collection,
     load_file,
@@ -32,16 +31,15 @@ def test_load_skip_and_search(tmp_path: Path) -> None:
     in_file.write_text("".join(json.dumps(r) + "\n" for r in rows))
 
     client = QdrantClient(url=get_settings().qdrant_url)
-    encoder = Encoder()
     ensure_collection(client)
     try:
-        assert load_file(client, encoder, in_file, force=False) == 2
-        assert load_file(client, encoder, in_file, force=False) == 0  # unchanged: skipped
+        assert load_file(client, in_file, force=False) == 2
+        assert load_file(client, in_file, force=False) == 0  # unchanged: skipped
         assert client.count(COLLECTION, count_filter=doc_filter(DOC)).count == 2
 
-        hits = search(client, encoder, "staff attrition rate", company="zz-test", limit=2)
+        hits = search(client, "staff attrition rate", company="zz-test", limit=2)
         assert hits[0].payload is not None
         assert hits[0].payload["page_start"] == 1
-        assert search(client, encoder, "attrition", company="zz-none") == []
+        assert search(client, "attrition", company="zz-none") == []
     finally:
         client.delete(COLLECTION, points_selector=doc_filter(DOC))

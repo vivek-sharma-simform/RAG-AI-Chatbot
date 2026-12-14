@@ -25,7 +25,6 @@ from pathlib import Path
 from typing import Any
 
 import psycopg
-from qdrant_client import QdrantClient
 
 from core.settings import get_settings
 from ingestion.chunking.chunker import CHUNKS_DIR, chunk_file, load_token_counter
@@ -80,13 +79,11 @@ def main() -> None:
         financial_metrics.save(conn, metrics)
         print(f"financial_metrics: {len(metrics)} values")
 
-    api_key = settings.qdrant_api_key.get_secret_value() if settings.qdrant_api_key else None
-    client = QdrantClient(url=settings.qdrant_url, api_key=api_key)
+    client = chunks_to_qdrant.connect()
     chunks_to_qdrant.ensure_collection(client)
-    encoder = chunks_to_qdrant.Encoder()
     for pdf in pdfs:
         chunk_path = CHUNKS_DIR / f"{pdf.stem}.jsonl"
-        chunks_to_qdrant.load_file(client, encoder, chunk_path, force=args.start == "load")
+        chunks_to_qdrant.load_file(client, chunk_path, force=args.start == "load")
     print(
         f"Qdrant {chunks_to_qdrant.COLLECTION}: {client.count(chunks_to_qdrant.COLLECTION).count}"
     )

@@ -10,11 +10,12 @@ dependencies = [
     "qdrant-client>=1.20.0",
     "psycopg[binary]>=3.3.9",
     "docling>=2.150.1",
-    "sentence-transformers>=6.3.0",
     # Listed directly so [tool.uv.sources] can route them to the CPU-only index.
     "torch>=2.15.0",
     "torchvision>=0.29.2",
     "fastembed>=0.9.1",
+    "ragas>=0.4.4",
+    "litellm>=1.113.4",
 ]
 
 [dependency-groups]
@@ -24,6 +25,7 @@ dev = [
     "mypy>=2.4.1",
     "pytest>=9.2.0",
     "pre-commit>=4.7.0",
+    "pandas-stubs>=3.1.2.261202",
 ]
 
 [tool.uv]
