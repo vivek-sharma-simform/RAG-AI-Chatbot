@@ -155,7 +155,7 @@ uv run python -m ingestion.loaders.chunks_to_qdrant --company tcs --fy fy2025 --
 uv run python -m ingestion.loaders.chunks_to_qdrant --query "employee attrition" --company tcs --fy fy2025
 ```
 
-Embedding runs on the CPU at about 7 chunks a second (PyTorch and fastembed's ONNX build are equally fast here), so all 47,000 chunks take about 1.5 hours the first time. Each report is saved as it finishes, so an interrupted run picks up where it stopped.
+There is no embedding code: each vector is passed as a `models.Document` (text plus model name) and qdrant-client embeds it locally with fastembed, on upsert and on search alike. Embedding runs on the CPU at about 7 chunks a second. The first full load took about 1¾ hours and wrote 47,326 points, one per chunk. Each report is saved as it finishes, so an interrupted run picks up where it stopped.
 
 ## Step 6: one command for the whole pipeline (built)
 

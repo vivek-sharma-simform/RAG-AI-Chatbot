@@ -38,3 +38,4 @@ infra/terraform/.terraform/
 
 # OS
 .DS_Store
+/.cache/
