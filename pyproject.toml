@@ -9,6 +9,12 @@ dependencies = [
     "pydantic-settings>=2.16.3",
     "qdrant-client>=1.20.0",
     "psycopg[binary]>=3.3.9",
+    "docling>=2.150.1",
+    "sentence-transformers>=6.3.0",
+    # Listed directly so [tool.uv.sources] can route them to the CPU-only index.
+    "torch>=2.15.0",
+    "torchvision>=0.29.2",
+    "fastembed>=0.9.1",
 ]
 
 [dependency-groups]
@@ -22,6 +28,16 @@ dev = [
 
 [tool.uv]
 package = false # an application, not a library: don't build/install the project itself
+
+# CPU-only PyTorch: no NVIDIA GPU locally or in CI, and the CUDA build adds ~4 GB.
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
+torchvision = { index = "pytorch-cpu" }
 
 [tool.ruff]
 line-length = 100
