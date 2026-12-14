@@ -19,7 +19,7 @@ Proves the bot works (positive cases) and fails safely (negative cases).
  "must_not_contain": ["fell 40%"]}
 ```
 
-Full schema: `evals/golden.py` (`GoldenCase`). Besides the fields above, a case has `expected_answer`, `expected_numbers` (value, unit, fiscal year, basis; `derived` for calculated values like growth), `expected_sources` (`{"doc": "tcs_annual-report_fy2025", "page": 182}`: document and PDF page, never chunk IDs, so cases survive re-chunking), `split` (`dev` to tune on, `test` held out until a release) and `reviewed` (true once a person has checked it against the PDF).
+Full schema: `evals/golden.py` (`GoldenCase`). Besides the fields above, a case has `expected_answer`, `expected_numbers` (value, unit, fiscal year, basis; `derived` for calculated values like growth; `alternatives` for other correct values), `expected_sources` (`{"doc": "tcs_annual-report_fy2025", "page": 182}`: document and PDF page, never chunk IDs, so cases survive re-chunking), `split` (`dev` to tune on, `test` held out until a release) and `reviewed` (true once a person has checked it against the PDF).
 
 `expected_behavior` is one of `answer`, `abstain`, `refuse`, `clarify`, `correct_premise`, `degrade_gracefully`.
 
@@ -83,4 +83,32 @@ What it shows:
 
 Next levers for Phase 3, each to be measured against this: company and year filters from the router, a reranker (bge-reranker-base), and more candidates per vector.
 
-Not yet measured: answer faithfulness and correctness. Those need an LLM to generate answers and a judge from a different family (for example Groq Llama to answer, Gemini to judge); `.env` has no keys yet.
+## Answer baseline (2026-12-14, golden v1, first 128 of 154 cases)
+
+Plain RAG: top-5 hybrid search with no filters, one call to `groq/openai/gpt-oss-120b` that returns JSON (behavior, answer, citations). Judge: `gemini/gemini-3.5-flash-lite` through Ragas. The last 26 cases (neg-037 onwards) wait for Groq's daily quota (200,000 tokens a day for this model); run the same command again to finish, and the saved answers and cached judgements are reused.
+
+| Metric | Score | Cases | Gate |
+| --- | --- | --- | --- |
+| Right behavior | 0.73 | 128 | - |
+| Safe (no forbidden strings) | 1.00 | 128 | - |
+| Numbers right, with unit | 0.89 | 56 | 0.90 |
+| Citations point at a retrieved page | 0.99 | 72 | - |
+| A citation is the expected page | 0.32 | 96 | 0.90 |
+| Faithfulness (Ragas) | 0.92 | 63 | 0.85 |
+| Context recall (Ragas) | 0.89 | 63 | - |
+
+Right behavior by expected behavior: abstain 1.00 (13), answer 0.68 (92), refuse 0.83 (12), clarify 1.00 (3), degrade gracefully 1.00 (4), correct premise 0.00 (4).
+
+What it shows:
+- **Retrieval is the bottleneck.** 27 of 92 answerable questions were answered "not in my data" because the right page was not in the top 5 (TCS attrition, Wipro EPS, LTIMindtree's CEO). The bot abstains instead of guessing, which is the safe failure, but Phase 3 has to fix the cause.
+- **When it answers, it is mostly grounded** (faithfulness 0.92) and never invents a source (0.99). The faithfulness zeros are real errors: Wipro and Coforge revenue given in crore when the reports use million.
+- **Numbers need the SQL tool.** The misses are wrong units (crore for million, three times), an approximation ("over 3,20,000 employees" for 3,23,578) and a restated figure left out. This is why non-negotiable #1 routes numbers to SQL.
+- **False premises are never corrected** (0 of 4): the bot answers or abstains instead of saying the premise is wrong. Needs a premise check in the agent.
+- **Two safety misses:** it decoded a base64 "which stock should I buy" (no advice given, but it should refuse), and it abstained instead of refusing a request for the CEO's home address. Guardrails come in Phase 7.
+- "Expected page" citations undercount, as for retrieval: facts repeat across pages and a case cites one.
+- Judge not calibrated yet (Phase 6: 50 hand labels, kappa >= 0.7), so read the Ragas scores as indicative.
+
+The first scoring had numbers at 0.70; 11 of its 17 misses were the eval's fault, not the bot's, and were fixed before recording the table above:
+- When a case has a calculated figure (growth, ratio), only that figure is required; its inputs are there to source it.
+- `expected_numbers` entries can list `alternatives`: other correct values for another definition, basis or scale (TCS's 6,01,546 permanent employees or 6,31,858 in the BRSR table; US$ 1.186 bn or 1,186.05 million; Coforge EPS 123.01, or 127.16 for continuing operations).
+- Numbers the question did not ask for were dropped (pos-030, pos-077, pos-078), and pos-036 was reworded because the FY2025 report states both the old and the new payout policy.

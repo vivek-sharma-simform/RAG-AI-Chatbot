@@ -22,3 +22,9 @@ def test_case_id_pattern() -> None:
     GoldenCase.model_validate(case)
     with pytest.raises(ValidationError):
         GoldenCase.model_validate(case | {"id": "case-1"})
+
+
+def test_number_alternatives_default_empty() -> None:
+    from evals.golden import Number
+
+    assert Number(value=1, unit="count").alternatives == []

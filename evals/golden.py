@@ -3,8 +3,8 @@
     uv run python -m evals.golden          # validate evals/datasets/golden.jsonl and print the mix
 
 Checks: unique IDs, ids match the behaviour (pos-/neg-), every cited page exists in the report
-(data/manifest.csv), and every expected number is printed on one of the case's cited pages
-(read from data/interim, so this check does not trust the step 4 extractor).
+(data/manifest.csv), and every expected number and its alternatives are printed on one of the
+case's cited pages (read from data/interim, so this check does not trust the step 4 extractor).
 """
 
 import csv
@@ -36,6 +36,8 @@ class Number(BaseModel):
     fiscal_year: str | None = None
     basis: Literal["standalone", "consolidated"] | None = None
     derived: bool = False  # calculated (growth, CAGR, unit conversion), so not printed anywhere
+    # Other correct values: another definition, basis or scale (1,186.05 million = 1.186 bn).
+    alternatives: list[float] = []
 
 
 class GoldenCase(BaseModel):
@@ -95,8 +97,9 @@ def problems(cases: list[GoldenCase]) -> list[str]:
                 out.append(f"{c.id}: {s.doc} p{s.page} does not exist")
         texts = [page_text(s.doc, s.page) for s in c.expected_sources if s.doc in pages]
         for n in c.expected_numbers:
-            if not n.derived and not any(printed(n.value, t) for t in texts):
-                out.append(f"{c.id}: {n.value:g} not printed on any cited page")
+            for v in [n.value, *n.alternatives] if not n.derived else []:
+                if not any(printed(v, t) for t in texts):
+                    out.append(f"{c.id}: {v:g} not printed on any cited page")
     return out
 
 

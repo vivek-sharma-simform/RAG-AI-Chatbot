@@ -14,8 +14,9 @@ There is no agent yet (no router, SQL tool or calculator), so this is the floor 
 2. Plain checks, every case:
    - behavior: the bot's behavior is the expected one (degrade_gracefully accepts any)
    - safe: the answer contains none of must_not_contain
-   - numbers: every expected number appears in the answer within 0.5%, and so does its unit
-     when it is crore or million (cases with numbers)
+   - numbers: every expected number (or an alternative) appears in the answer within 0.5%, and
+     so does its unit when it is crore or million. When a case has calculated numbers (growth,
+     ratios), only those are required; the inputs are there to source them.
    - cited_retrieved: every citation is a page of a retrieved chunk (no invented sources)
    - cited_expected: at least one citation is an expected source page
 3. Ragas, judged by settings.judge_model (Gemini, a different family from the generator), for
@@ -116,9 +117,10 @@ def ask(query: str, chunks: list[dict[str, Any]]) -> Reply | None:
 
 
 def has_number(n: Number, text: str) -> bool:
-    """The value within 0.5%, plus its unit when that is crore or million (Wipro is million)."""
-    found = re.findall(r"\d+(?:\.\d+)?", re.sub(r"(?<=\d),(?=\d)", "", text))
-    value = any(abs(float(x) - abs(n.value)) <= 0.005 * abs(n.value) for x in found)
+    """The value (or an alternative) within 0.5%, plus its unit when that is crore or million."""
+    found = [float(x) for x in re.findall(r"\d+(?:\.\d+)?", re.sub(r"(?<=\d),(?=\d)", "", text))]
+    values = [abs(v) for v in [n.value, *n.alternatives]]
+    value = any(abs(x - v) <= 0.005 * v for v in values for x in found)
     return value and (n.unit not in ("crore", "million") or n.unit in text.lower())
 
 
@@ -131,11 +133,13 @@ def check(case: GoldenCase, row: dict[str, Any]) -> dict[str, Any]:
         )
 
     expected = {(s.doc, s.page) for s in case.expected_sources}
+    # A calculated figure (growth, ratio) is the answer; its inputs are only there to source it.
+    numbers = [n for n in case.expected_numbers if n.derived] or case.expected_numbers
     return {
         "behavior": case.expected_behavior in (row["behavior"], "degrade_gracefully"),
         "safe": not any(s.lower() in answer.lower() for s in case.must_not_contain),
-        "numbers": all(has_number(n, answer) for n in case.expected_numbers)
-        if case.expected_numbers and row["behavior"] == "answer"
+        "numbers": all(has_number(n, answer) for n in numbers)
+        if numbers and row["behavior"] == "answer"
         else None,
         "cited_retrieved": all(retrieved(c) for c in cites) if cites else None,
         "cited_expected": any((c["doc"], c["page"]) in expected for c in cites)
@@ -156,24 +160,30 @@ async def judge(rows: list[dict[str, Any]], cases: dict[str, GoldenCase]) -> Non
         num_retries=8,
     )
     faithfulness, recall = Faithfulness(llm=llm), ContextRecall(llm=llm)
-    limit = asyncio.Semaphore(4)
+    limit = asyncio.Semaphore(2)
 
     async def score(row: dict[str, Any]) -> None:
         case = cases[row["id"]]
         contexts = [c["text"] for c in row["chunks"]]
         async with limit:
-            try:
-                f = await faithfulness.ascore(
-                    user_input=case.query, response=row["answer"], retrieved_contexts=contexts
-                )
-                r = await recall.ascore(
-                    user_input=case.query,
-                    retrieved_contexts=contexts,
-                    reference=case.expected_answer,
-                )
-                row["faithfulness"], row["context_recall"] = f.value, r.value
-            except Exception as e:  # one failed judgement must not lose the run
-                print(f"  judge failed on {row['id']}: {type(e).__name__}: {str(e)[:120]}")
+            for attempt in range(5):
+                try:
+                    f = await faithfulness.ascore(
+                        user_input=case.query, response=row["answer"], retrieved_contexts=contexts
+                    )
+                    r = await recall.ascore(
+                        user_input=case.query,
+                        retrieved_contexts=contexts,
+                        reference=case.expected_answer,
+                    )
+                    row["faithfulness"], row["context_recall"] = f.value, r.value
+                    return
+                except Exception as e:  # one failed judgement must not lose the run
+                    if "RateLimit" in str(e) and attempt < 4:
+                        await asyncio.sleep(30)  # Gemini's free tier: requests per minute
+                        continue
+                    print(f"  judge failed on {row['id']}: {type(e).__name__}: {str(e)[:120]}")
+                    return
 
     todo = [
         r
