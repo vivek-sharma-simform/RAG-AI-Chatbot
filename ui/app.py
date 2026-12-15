@@ -2,6 +2,9 @@
 
     uv run streamlit run ui/app.py          # http://localhost:8501; the API must be running
 
+On Streamlit Community Cloud (FINSIGHT_EMBEDDED=1) ui/cloud.py starts the API, Qdrant and the
+models on the same machine first.
+
 The agent's steps stream in as they happen, then the answer with its citations (each opens
 the report at the cited page) and thumbs up/down, which the API stores as a Langfuse score.
 Visitors paste their own Groq key (required) and optionally a Gemini key: kept in this browser
@@ -15,6 +18,7 @@ import uuid
 from collections.abc import Iterator
 from typing import Any
 
+import cloud  # ui/cloud.py: starts the back end here on Streamlit Community Cloud
 import httpx
 import streamlit as st
 from pipeline import Pipeline  # ui/pipeline.py: Streamlit puts this folder on the path
@@ -23,8 +27,8 @@ from pipeline import Pipeline  # ui/pipeline.py: Streamlit puts this folder on t
 API = os.environ.get("API_URL", "http://localhost:8000").rstrip("/")  # from this server
 # The API as the visitor's browser reaches it (source PDF links); differs inside containers.
 PUBLIC_API = os.environ.get("PUBLIC_API_URL", API).rstrip("/")
-# Where citation links open the PDF: the API's /sources route by default; on HF Spaces only the UI
-# port is public, so SOURCES_URL points at the public dataset's pdfs/ folder instead.
+# Where citation links open the PDF: the API's /sources route by default; on Streamlit Cloud only
+# the UI is public, so SOURCES_URL points at the public dataset's pdfs/ folder instead.
 SOURCES = os.environ.get("SOURCES_URL", f"{PUBLIC_API}/sources").rstrip("/")
 MAX_TURNS = 3  # earlier question/answer pairs sent with a question (the API's limit)
 EXAMPLES = [
@@ -267,6 +271,22 @@ def show(turn: dict[str, Any], index: int) -> None:
 
 
 st.set_page_config(page_title="FinSight", page_icon="📊")
+
+
+@st.cache_resource(show_spinner="Waking FinSight up: loading the search index and models "
+                   "(1-2 minutes after it has been asleep)…")  # fmt: skip
+def backend() -> bool:
+    """Once per server process: the API, Qdrant and models (only with FINSIGHT_EMBEDDED=1)."""
+    cloud.start()
+    return True
+
+
+if cloud.ENABLED:
+    try:
+        backend()
+    except Exception as error:  # not cached, so the next page load tries again
+        st.error(f"FinSight couldn't start its back end ({error}). Reload the page to retry.")
+        st.stop()
 # Answer cards (st.container(key="answer-…") gets the class st-key-answer-…).
 st.html(
     "<style>[class*='st-key-answer-']{border:1px solid rgba(31,157,85,.35);"

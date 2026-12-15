@@ -1,8 +1,10 @@
 # ui/
 
 Chat front end: Streamlit (`ui/app.py`), `uv run streamlit run ui/app.py`, http://localhost:8501.
-It is a plain client of the API (no imports from the rest of the repo), so it deploys free on
-Hugging Face Spaces or Streamlit Community Cloud. Next.js on Vercel may replace it later.
+It is a plain client of the API (no imports from the rest of the repo). On Streamlit Community
+Cloud (`FINSIGHT_EMBEDDED=1`) `ui/cloud.py` first starts the API, Qdrant and the models on the same
+machine; dependencies come from `ui/requirements.txt` (see `infra/README.md`). Next.js on Vercel
+may replace it later.
 
 ## What it shows
 

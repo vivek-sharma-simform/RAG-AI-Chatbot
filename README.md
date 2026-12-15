@@ -63,7 +63,7 @@ Alongside: Langfuse tracing, offline ingestion, CI/CD with an eval gate, monitor
 | Observability | Langfuse | Arize Phoenix, LangSmith |
 | Evaluation | RAGAS, DeepEval, DeepTeam | - |
 | Monitoring | Sentry, Grafana Cloud, UptimeRobot | - |
-| CI/CD and hosting | GitHub Actions, GHCR, Google Cloud Run | HF Spaces, Render, Koyeb |
+| CI/CD and hosting | GitHub Actions, Streamlit Community Cloud (+ HF dataset, Neon) | Docker image for any container host (Cloud Run, HF Spaces with PRO) |
 
 Free-tier limits change often; check them before relying on one.
 
