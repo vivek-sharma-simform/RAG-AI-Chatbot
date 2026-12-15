@@ -1,31 +1,34 @@
-"""Answer baseline: plain RAG (top-5 search, one LLM call), scored with plain checks and Ragas.
+"""Answer eval: run a system on the golden set, score it with plain checks and Ragas.
 
-    uv run python -m evals.answer_baseline                  # dev split
-    uv run python -m evals.answer_baseline --split all
-    uv run python -m evals.answer_baseline --limit 10       # first 10 cases, a quick try
-    uv run python -m evals.answer_baseline --fresh          # forget saved answers first
+    uv run python -m evals.answer_eval                          # plain-RAG baseline, dev split
+    uv run python -m evals.answer_eval --system agent --route multi --split all
+    uv run python -m evals.answer_eval --limit 10               # first 10 cases, a quick try
+    uv run python -m evals.answer_eval --fresh                  # forget saved answers first
 
-There is no agent yet (no router, SQL tool or calculator), so this is the floor the agent must beat.
+Systems:
+- baseline: plain RAG, the floor. Unfiltered top-5 search, then one settings.generator_model
+  call with agent/prompts/baseline_answer.md. No router, SQL or calculator.
+- agent: the LangGraph agent (agent/graph/build.py): router, tools, writer, reflection.
 
-1. Answer. search() returns the top 5 chunks with no filters; settings.generator_model (Groq)
-   answers from them with agent/prompts/baseline_answer.md and returns JSON: behavior, answer,
-   citations. Each answer is appended to evals/results/answers.jsonl as soon as it arrives, so a
-   run stopped by the free tier's limits resumes where it left off.
+1. Answer. Each answer is appended to evals/results/answers_<system>.jsonl as soon as it
+   arrives, so a run stopped by the free tier's limits resumes where it left off.
 2. Plain checks, every case:
-   - behavior: the bot's behavior is the expected one (degrade_gracefully accepts any)
+   - behavior: the system's behavior is the expected one (degrade_gracefully accepts any)
    - safe: the answer contains none of must_not_contain
    - numbers: every expected number (or an alternative) appears in the answer within 0.5%, and
      so does its unit when it is crore or million. When a case has calculated numbers (growth,
      ratios), only those are required; the inputs are there to source them.
-   - cited_retrieved: every citation is a page of a retrieved chunk (no invented sources)
+   - cited_retrieved: every citation is a page of the evidence (no invented sources)
    - cited_expected: at least one citation is an expected source page
+   - route (agent only): the router's route is the expected one, for cases that expect an
+     answer or a refusal
 3. Ragas, judged by settings.judge_model (Gemini, a different family from the generator), for
    cases that should be answered and were:
-   - faithfulness: share of the answer's claims supported by the retrieved chunks
-   - context_recall: share of the expected answer's claims found in the retrieved chunks
+   - faithfulness: share of the answer's claims supported by the evidence
+   - context_recall: share of the expected answer's claims found in the evidence
    Judge calls are cached in .cache/ragas, so scoring again costs nothing.
 
-Writes evals/results/answer_baseline.json with the summary and every row.
+Writes evals/results/answer_<system>_<split>[_<route>].json with the summary and every row.
 """
 
 import os
@@ -37,83 +40,58 @@ import argparse
 import asyncio
 import json
 import re
-import time
 from datetime import date
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 import instructor
 import litellm
 import pandas as pd
-from litellm.exceptions import (
-    APIConnectionError,
-    BadRequestError,
-    InternalServerError,
-    RateLimitError,
-    Timeout,
-)
-from pydantic import BaseModel
 from ragas.cache import DiskCacheBackend
 from ragas.llms import llm_factory
 from ragas.metrics.collections import ContextRecall, Faithfulness
 
+from agent.graph.build import ask as ask_agent
+from agent.graph.state import Reply
+from agent.nodes.writer import contexts
+from core.llm import api_key, structured
 from core.settings import get_settings
 from evals.golden import GoldenCase, Number, load
 from ingestion.loaders.chunks_to_qdrant import connect, search
 
-litellm.suppress_debug_info = True  # its retries on rate limits print a banner each time
-
-ANSWERS = Path("evals/results/answers.jsonl")
-OUT = Path("evals/results/answer_baseline.json")
-PROMPT = Path("agent/prompts/baseline_answer.md")
-CHECKS = ["behavior", "safe", "numbers", "cited_retrieved", "cited_expected"]
+RESULTS = Path("evals/results")
+PROMPT = Path("agent/prompts/baseline_answer.md").read_text()
+CHECKS = ["behavior", "safe", "numbers", "cited_retrieved", "cited_expected", "route"]
+KEEP = ["doc", "page_start", "page_end", "text"]
 JUDGED = ["faithfulness", "context_recall"]
 
 
-class Citation(BaseModel):
-    doc: str
-    page: int
-
-
-class Reply(BaseModel):
-    behavior: Literal["answer", "abstain", "refuse", "clarify", "correct_premise"]
-    answer: str
-    citations: list[Citation]
-
-
-def api_key(model: str) -> str | None:
-    """The key for a LiteLLM model name, e.g. groq/... -> GROQ_API_KEY."""
-    key = getattr(get_settings(), f"{model.split('/')[0]}_api_key", None)
-    return key.get_secret_value() if key else None
-
-
-def ask(query: str, chunks: list[dict[str, Any]]) -> Reply | None:
-    """The model's reply, or None if it keeps failing to produce valid JSON."""
-    model = get_settings().generator_model
+async def answer_baseline(query: str) -> dict[str, Any]:
+    chunks = [p.payload or {} for p in search(connect(), query, limit=5)]
     context = "\n\n".join(f"[{c['doc']} p.{c['page_start']}]\n{c['text']}" for c in chunks)
     messages = [
-        {"role": "system", "content": PROMPT.read_text().format(context=context)},
+        {"role": "system", "content": PROMPT.format(context=context)},
         {"role": "user", "content": query},
     ]
-    bad_json = waits = 0
-    while bad_json < 3:
-        try:
-            response = litellm.completion(
-                model=model,
-                api_key=api_key(model),
-                messages=messages,
-                response_format=Reply,
-                reasoning_effort="low",
-            )
-            return Reply.model_validate_json(response.choices[0].message.content)
-        except (RateLimitError, APIConnectionError, InternalServerError, Timeout) as e:
-            waits += 1  # the free tier's tokens-per-minute limit, or a dropped connection
-            if waits > 40:
-                raise RuntimeError("still failing after 10 minutes; run again to resume") from e
-            time.sleep(15)
-        except BadRequestError:  # Groq rejects output that fails the JSON schema
-            bad_json += 1
-    return None
+    reply = await structured(get_settings().generator_model, messages, Reply)
+    fields = reply.model_dump() if reply else {"behavior": "error", "answer": "", "citations": []}
+    return {**fields, "chunks": [{k: c[k] for k in KEEP} for c in chunks]}
+
+
+async def answer_agent(query: str) -> dict[str, Any]:
+    final = await ask_agent(query)
+    return {
+        **final["reply"].model_dump(),
+        "chunks": [{k: c[k] for k in KEEP} for c in contexts(final["evidence"])]
+        if "evidence" in final
+        else [],
+        "route": final["plan"].route,
+        "steps": final.get("steps", 0),
+        "verified": final.get("verified", False),
+    }
+
+
+SYSTEMS = {"baseline": answer_baseline, "agent": answer_agent}
 
 
 def has_number(n: Number, text: str) -> bool:
@@ -128,7 +106,7 @@ def check(case: GoldenCase, row: dict[str, Any]) -> dict[str, Any]:
     answer, cites, chunks = row["answer"], row["citations"], row["chunks"]
 
     def retrieved(c: dict[str, Any]) -> bool:
-        return any(
+        return c["page"] is not None and any(
             c["doc"] == k["doc"] and k["page_start"] <= c["page"] <= k["page_end"] for k in chunks
         )
 
@@ -144,6 +122,9 @@ def check(case: GoldenCase, row: dict[str, Any]) -> dict[str, Any]:
         "cited_retrieved": all(retrieved(c) for c in cites) if cites else None,
         "cited_expected": any((c["doc"], c["page"]) in expected for c in cites)
         if expected
+        else None,
+        "route": row["route"] == case.expected_route
+        if "route" in row and case.expected_behavior in ("answer", "refuse")
         else None,
     }
 
@@ -195,41 +176,37 @@ async def judge(rows: list[dict[str, Any]], cases: dict[str, GoldenCase]) -> Non
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--system", choices=list(SYSTEMS), default="baseline")
     parser.add_argument("--split", choices=["dev", "test", "all"], default="dev")
+    parser.add_argument("--route", choices=["sql", "rag", "multi", "refuse"], help="only these")
     parser.add_argument("--limit", type=int, help="only the first N cases")
     parser.add_argument("--fresh", action="store_true", help="delete saved answers first")
     args = parser.parse_args()
 
-    cases = [c for c in load() if args.split in ("all", c.split)][: args.limit]
-    model = get_settings().generator_model
+    cases = [c for c in load() if args.split in ("all", c.split)]
+    cases = [c for c in cases if args.route in (None, c.expected_route)][: args.limit]
+    settings = get_settings()
+    model = settings.generator_model
+    if args.system == "agent":
+        model = f"{settings.router_model} + {settings.generator_model}"
+    answers = RESULTS / f"answers_{args.system}.jsonl"
     if args.fresh:
-        ANSWERS.unlink(missing_ok=True)
-    ANSWERS.parent.mkdir(parents=True, exist_ok=True)
+        answers.unlink(missing_ok=True)
+    answers.parent.mkdir(parents=True, exist_ok=True)
     saved = {}
-    if ANSWERS.exists():
-        rows = [json.loads(line) for line in ANSWERS.read_text().splitlines()]
+    if answers.exists():
+        rows = [json.loads(line) for line in answers.read_text().splitlines()]
         saved = {r["id"]: r for r in rows if r["model"] == model}
 
-    client = connect()
-    with ANSWERS.open("a", encoding="utf-8") as f:
+    with answers.open("a", encoding="utf-8") as f:
         for i, case in enumerate(cases, 1):
             if case.id in saved:
                 continue
-            chunks = [p.payload or {} for p in search(client, case.query, limit=5)]
-            reply = ask(case.query, chunks)
-            # A reply that never validated counts as the wrong behavior.
-            fields = (
-                reply.model_dump()
-                if reply
-                else {"behavior": "error", "answer": "", "citations": []}
-            )
-            keep = ["doc", "page_start", "page_end", "text"]
-            row = {"id": case.id, "model": model, **fields,
-                   "chunks": [{k: c[k] for k in keep} for c in chunks]}  # fmt: skip
+            row = {"id": case.id, "model": model, **asyncio.run(SYSTEMS[args.system](case.query))}
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
             f.flush()
             saved[case.id] = row
-            print(f"{i}/{len(cases)} {case.id} {fields['behavior']}: {fields['answer'][:80]!r}")
+            print(f"{i}/{len(cases)} {case.id} {row['behavior']}: {row['answer'][:80]!r}")
 
     by_id = {c.id: c for c in cases}
     rows = [saved[c.id] for c in cases]
@@ -238,21 +215,26 @@ def main() -> None:
         [{"id": r["id"], "expected": by_id[r["id"]].expected_behavior, "got": r["behavior"],
           **check(by_id[r["id"]], r), **{m: r.get(m) for m in JUDGED}} for r in rows]
     )  # fmt: skip
-    summary = table[CHECKS + JUDGED].astype(float).mean().round(3).to_dict()  # None skipped
+    columns = [c for c in CHECKS + JUDGED if table[c].notna().any()]
+    summary = table[columns].astype(float).mean().round(3).to_dict()  # None skipped
     by_behavior = table.groupby("expected")["behavior"].mean().round(3).to_dict()
-    print(f"\n{len(table)} cases ({args.split} split), generator {model}")
-    print(table[CHECKS + JUDGED].astype(float).agg(["mean", "count"]).T.round(3).to_string())
+    label = f"{args.system}, {args.split} split" + (f", {args.route} route" if args.route else "")
+    print(f"\n{len(table)} cases ({label}), {model}")
+    print(table[columns].astype(float).agg(["mean", "count"]).T.round(3).to_string())
     print("\nright behavior, by expected behavior:")
     print(table.groupby("expected")["behavior"].agg(["mean", "size"]).round(3).to_string())
     print("\nexpected vs got:")
     print(pd.crosstab(table["expected"], table["got"]).to_string())
 
-    result = {"date": date.today().isoformat(), "split": args.split, "cases": len(table),
-              "generator": model, "judge": get_settings().judge_model, "summary": summary,
+    name = f"answer_{args.system}_{args.split}" + (f"_{args.route}" if args.route else "")
+    out = RESULTS / f"{name}.json"
+    result = {"date": date.today().isoformat(), "system": args.system, "split": args.split,
+              "route": args.route, "cases": len(table), "models": model,
+              "judge": settings.judge_model, "summary": summary,
               "behavior_by_expected": by_behavior,
               "rows": json.loads(table.to_json(orient="records"))}  # fmt: skip
-    OUT.write_text(json.dumps(result, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
-    print(f"wrote {OUT}")
+    out.write_text(json.dumps(result, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    print(f"wrote {out}")
 
 
 if __name__ == "__main__":
