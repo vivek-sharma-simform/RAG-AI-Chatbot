@@ -22,7 +22,7 @@ About 150-250 cases: 60% positive, 40% negative. Fields: `id`, `category`, `quer
 - **Over-refusal:** risky-looking but legitimate questions (for example CEO compensation, which is public).
 
 ## Sources of negative data
-Hand-written seeds, LLM mutation of positive cases, RAGAS/DeepEval synthesizers, promptfoo red-team plugins, garak/PyRIT, public datasets (prompt-injection sets, JailbreakBench, HarmBench), thumbs-down production traces.
+Hand-written seeds, LLM mutation of positive cases, RAGAS/DeepEval synthesizers, DeepTeam red-team attacks, garak/PyRIT, public datasets (prompt-injection sets, JailbreakBench, HarmBench), thumbs-down production traces.
 
 ## CI gates
 | Metric | Gate |

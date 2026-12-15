@@ -24,6 +24,7 @@ UI (Streamlit/Next.js, Supabase Auth)
 ## Code map
 | Path | Component |
 | --- | --- |
+| `core/` | Shared settings and helpers |
 | `ingestion/` | Ingestion pipeline |
 | `agent/graph/` | Graph wiring and checkpointer |
 | `agent/nodes/` | One module per node |
