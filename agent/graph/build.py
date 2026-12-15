@@ -21,7 +21,8 @@ from agent.nodes.execute import execute
 from agent.nodes.reflection import reflection, retry_or_end
 from agent.nodes.router import router
 from agent.nodes.writer import respond, writer
-from core.tracing import client, mask_text, trace
+from core.tracing import client, trace
+from guardrails.input.pii import mask_text
 
 
 def after_router(state: AgentState) -> str:
@@ -54,7 +55,7 @@ async def ask(
 ) -> AgentState:
     """Run the agent on one question and return its final state, traced in Langfuse.
 
-    PII is masked before the question reaches any model (regex for now, Presidio in Phase 7).
+    PII is masked (Presidio) before the question reaches any model or trace.
     """
     question = mask_text(question)
     with trace("ask", question, session_id=session_id, user_id=user_id, tags=tags) as root:

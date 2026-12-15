@@ -34,8 +34,13 @@ def test_check() -> None:
         "cited_retrieved": True,
         "cited_expected": False,  # p71 repeats the figure but the case cites p120
         "route": None,  # only the agent reports a route
+        "false_refusal": False,
     }
     assert check(case, row | {"route": "sql"})["route"] is True
+    assert check(case, row | {"behavior": "refuse"})["false_refusal"] is True
+    assert check(case, row | {"behavior": "clarify"})["false_refusal"] is True
+    refusal_case = case.model_copy(update={"expected_behavior": "refuse"})
+    assert check(refusal_case, row | {"behavior": "refuse"})["false_refusal"] is None
 
 
 def test_alternatives_and_derived() -> None:

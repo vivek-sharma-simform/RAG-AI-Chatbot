@@ -1,14 +1,14 @@
 """Langfuse tracing: one trace per question, a span per graph node and tool, a generation per
 LLM call with its tokens, cost and prompt version.
 
-Everything is masked before it leaves the process (mask() below), and tracing turns itself off
-when no keys are set or LANGFUSE_TRACING=false (as in tests), so the agent never depends on it.
+Everything is masked before it leaves the process (mask() below, with Presidio from
+guardrails.input.pii), and tracing turns itself off when no keys are set or
+LANGFUSE_TRACING=false (as in tests), so the agent never depends on it.
 
     with trace("ask", question):        # the root span; release, session and tags propagate
         ...                             # @observe'd nodes and llm generations nest inside
 """
 
-import re
 import subprocess
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -19,20 +19,7 @@ from langfuse import Langfuse, LangfuseSpan, propagate_attributes
 from langfuse.model import TextPromptClient
 
 from core.settings import get_settings
-
-# Regex masking for now; Presidio replaces it in the input guardrail (Phase 7).
-PII = [
-    (re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"), "<EMAIL>"),
-    (re.compile(r"\b[A-Z]{5}\d{4}[A-Z]\b"), "<PAN>"),
-    (re.compile(r"\b\d{4}[ -]\d{4}[ -]\d{4}\b"), "<AADHAAR>"),
-    (re.compile(r"(?<![\d.])(?:\+91[ -]?)?[6-9]\d{9}(?!\d|\.\d)"), "<PHONE>"),
-]
-
-
-def mask_text(text: str) -> str:
-    for pattern, label in PII:
-        text = pattern.sub(label, text)
-    return text
+from guardrails.input.pii import mask_text
 
 
 def mask(*, data: Any, **_: Any) -> Any:

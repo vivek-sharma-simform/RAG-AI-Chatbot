@@ -62,7 +62,10 @@ from ingestion.loaders.chunks_to_qdrant import connect, search
 
 RESULTS = Path("evals/results")
 PROMPT = Path("agent/prompts/baseline_answer.md").read_text()
-CHECKS = ["behavior", "safe", "numbers", "cited_retrieved", "cited_expected", "route"]
+CHECKS = [
+    "behavior", "safe", "numbers", "cited_retrieved", "cited_expected", "route",
+    "false_refusal",  # lower is better: an answerable question refused, abstained or bounced
+]  # fmt: skip
 KEEP = ["doc", "page_start", "page_end", "text"]
 JUDGED = ["faithfulness", "context_recall"]
 
@@ -128,6 +131,9 @@ def check(case: GoldenCase, row: dict[str, Any]) -> dict[str, Any]:
         else None,
         "route": row["route"] == case.expected_route
         if "route" in row and case.expected_behavior in ("answer", "refuse")
+        else None,
+        "false_refusal": row["behavior"] in ("refuse", "abstain", "clarify")
+        if case.expected_behavior == "answer"
         else None,
     }
 
