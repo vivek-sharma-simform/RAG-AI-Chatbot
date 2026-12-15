@@ -22,6 +22,7 @@ from litellm.exceptions import (
     InternalServerError,
     RateLimitError,
     Timeout,
+    UnsupportedParamsError,
 )
 from pydantic import BaseModel
 
@@ -91,6 +92,9 @@ async def structured[T: BaseModel](
                     generation.update(level="ERROR", status_message=type(e).__name__)
                     raise RuntimeError("still failing after 10 minutes; run again to resume") from e
                 await asyncio.sleep(15)
+            except UnsupportedParamsError:  # a config mistake, not bad output: retrying won't help
+                generation.update(level="ERROR", status_message="unsupported parameter")
+                raise
             except BadRequestError:  # the provider rejected output that fails the schema
                 bad_json += 1
             except ValueError:  # JSON that parses but does not match the schema

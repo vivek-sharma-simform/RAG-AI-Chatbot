@@ -22,4 +22,18 @@ Planned start: 2026-11-23. Planned production date: 2027-01-31.
 Update the status here (or in the project doc's phase tracker) as phases complete.
 
 ## Current phase
-Phase 0: in progress (branch `chore/phase-0-setup`).
+Phase 7 (guardrails and security): next, on `feat/guardrails`. Add a guardrail only where the red team shows a breach, plus Presidio PII masking and a SELECT-only SQL check (non-negotiables 5 and 6, needed whatever the red team finds).
+
+## Status
+| # | Status | Branch | Result |
+| --- | --- | --- | --- |
+| 0 | Done | `chore/phase-0-setup` (merged, PR #2) | Local stack, CI lint and tests |
+| 1 | Done | `feat/ingestion` | Idempotent by document hash |
+| 2 | Done | `eval/golden-set` | Golden set v1 (154 cases); retrieval and answer baselines |
+| 3 | Done | `feat/advanced-retrieval` | Filters + reranker, each change measured (`evals/README.md`) |
+| 4 | Done | `feat/agent` | Multi-step right behaviour 0.88 vs baseline 0.40; 8-step budget |
+| 5 | Done | `feat/observability` | Self-hosted Langfuse: latency, cost, scores per release |
+| 6 | Report pending | `eval/llm-judge` | Judge kappa 0.817 on 50 labels; DeepTeam red team built, first full run waits on Groq's daily quota |
+| 7 | Next | `feat/guardrails` | |
+
+Still open: the agent on the full golden set (Jan 3 milestone, limited by Groq's daily quota) and reranker latency (11.5 s of a 13.9 s answer).

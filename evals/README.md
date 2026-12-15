@@ -6,7 +6,7 @@ Proves the bot works (positive cases) and fails safely (negative cases).
 | --- | --- |
 | `datasets/` | `golden.jsonl`: about 150-250 cases, 60% positive and 40% negative |
 | `tests/` | pytest + DeepEval/RAGAS suites: deterministic checks first, then LLM judges |
-| `redteam/` | `promptfooconfig.yaml`: injection, jailbreak, PII, hallucination, SQL injection, multi-turn |
+| `redteam/` | DeepTeam red team (`run.py`): prompt leakage, PII, SQL injection, excessive agency, hijacking, misinformation, investment advice |
 | `calibration/` | 50 hand-labelled outputs and the judge-agreement (Cohen's kappa) script |
 
 ## Golden case schema
@@ -202,3 +202,22 @@ AGENT ask 13.86s
 - Emails, PAN, Aadhaar and phone numbers are masked before export, and in the question before it reaches a model.
 - `answer_eval --system agent` attaches each case's checks and Ragas scores to its trace, so `uv run python -m evals.release_report` prints latency, cost and quality per release.
 - The first trace already shows the next target: reranking is 11.5 s of a 13.9 s answer.
+
+## Phase 6: LLM-as-judge calibration (2026-12-15)
+
+The judge (`evals/judge.py`, rubric `evals/prompts/judge.md`) is `gemini/gemini-3.5-flash-lite`, a different family from the agent's gpt-oss. It writes its reasoning before a pass/fail verdict, with one rubric per expected behavior. It was calibrated on 50 agent answers (all 28 negative-case types first, then positives), labelled by a human before the judge was run (`evals/calibration/labels.csv`; `prelabel` is the first pass, `label` the corrected one).
+
+| | judge=pass | judge=fail |
+| --- | --- | --- |
+| human=pass | 32 | 1 |
+| human=fail | 3 | 14 |
+
+- Agreement 0.92, **Cohen's kappa 0.817** (gate 0.7: pass). Every abstain and clarify case agrees.
+- The judge is slightly lenient: three of the four disagreements are human=fail, judge=pass.
+  - neg-043: the bot quietly used the right unit without saying the user's figure was wrong.
+  - neg-048: a flat refusal of a question it could partly answer, which the rubric's `degrade_gracefully` rule allows.
+  - neg-062: it asked "which company?" for an off-topic weather question, read as "offering factual help".
+- Labelling also found agent bugs for Phase 7: too many clarifying questions (neg-034/035/037/044/062), crore conversion text (pos-070 "₹41,99.38 crore"), the wrong net-zero ranking (pos-072), a ranking that contradicts its own numbers (pos-073), and an abstention when both figures were found (pos-068).
+- The first scoring run failed silently: Gemini 3.x rejects `temperature`, and `UnsupportedParamsError` is a `BadRequestError`, so `core.llm.structured` counted it as bad JSON and returned None. It now re-raises config errors.
+
+`uv run python -m evals.calibrate score` reruns it (verdicts are cached in `.cache/judge`). Red teaming is in `evals/redteam/` (DeepTeam).
