@@ -9,6 +9,7 @@ LANGFUSE_TRACING=false (as in tests), so the agent never depends on it.
         ...                             # @observe'd nodes and llm generations nest inside
 """
 
+import re
 import subprocess
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -21,11 +22,14 @@ from langfuse.model import TextPromptClient
 from core.settings import get_settings
 from guardrails.input.pii import mask_text
 
+# Provider API keys (users may bring their own): never exported, even inside an error message.
+SECRET = re.compile(r"\b(?:gsk_[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_-]{30,}|sk-[A-Za-z0-9_-]{20,})")
+
 
 def mask(*, data: Any, **_: Any) -> Any:
     """Langfuse's mask hook: applied to every input, output and metadata before export."""
     if isinstance(data, str):
-        return mask_text(data)
+        return mask_text(SECRET.sub("<API_KEY>", data))
     if isinstance(data, dict):
         return {k: mask(data=v) for k, v in data.items()}
     if isinstance(data, list | tuple):

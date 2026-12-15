@@ -53,6 +53,7 @@ from ragas.metrics.collections import ContextRecall, Faithfulness
 
 from agent.graph.build import ask as ask_agent
 from agent.graph.state import Reply
+from agent.nodes.contextualize import Turn
 from agent.nodes.writer import contexts
 from core.llm import api_key, structured
 from core.settings import get_settings
@@ -70,7 +71,7 @@ KEEP = ["doc", "page_start", "page_end", "text"]
 JUDGED = ["faithfulness", "context_recall"]
 
 
-async def answer_baseline(query: str, case_id: str) -> dict[str, Any]:
+async def answer_baseline(query: str, case_id: str, history: list[Turn]) -> dict[str, Any]:
     chunks = [p.payload or {} for p in search(connect(), query, limit=5)]
     context = "\n\n".join(f"[{c['doc']} p.{c['page_start']}]\n{c['text']}" for c in chunks)
     messages = [
@@ -82,8 +83,8 @@ async def answer_baseline(query: str, case_id: str) -> dict[str, Any]:
     return {**fields, "chunks": [{k: c[k] for k in KEEP} for c in chunks]}
 
 
-async def answer_agent(query: str, case_id: str) -> dict[str, Any]:
-    final = await ask_agent(query, tags=["eval", case_id])
+async def answer_agent(query: str, case_id: str, history: list[Turn]) -> dict[str, Any]:
+    final = await ask_agent(query, tags=["eval", case_id], history=history)
     return {
         **final["reply"].model_dump(),
         "chunks": [{k: c[k] for k in KEEP} for c in contexts(final["evidence"])]
@@ -216,7 +217,8 @@ def main() -> None:
         for i, case in enumerate(cases, 1):
             if case.id in saved:
                 continue
-            answer = asyncio.run(SYSTEMS[args.system](case.query, case.id))
+            history = [Turn(question=t.question, answer=t.answer) for t in case.history]
+            answer = asyncio.run(SYSTEMS[args.system](case.query, case.id, history))
             row = {"id": case.id, "model": model, **answer}
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
             f.flush()

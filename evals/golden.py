@@ -40,10 +40,18 @@ class Number(BaseModel):
     alternatives: list[float] = []
 
 
+class HistoryTurn(BaseModel):
+    """An earlier turn of the conversation, for follow-up cases ("And in FY2024?")."""
+
+    question: str
+    answer: str = ""
+
+
 class GoldenCase(BaseModel):
     id: str = Field(pattern=r"^(pos|neg)-\d{3}$")
     category: str
     query: str
+    history: list[HistoryTurn] = []  # earlier turns, oldest first; most cases have none
     expected_behavior: Behavior
     expected_route: Literal["sql", "rag", "multi", "refuse", "live"]
     expected_answer: str = ""

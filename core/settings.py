@@ -19,6 +19,8 @@ class Settings(BaseSettings):
     generator_model: str = "groq/openai/gpt-oss-120b"
     router_model: str = "groq/openai/gpt-oss-20b"  # short JSON plans; its own quota
     judge_model: str = "gemini/gemini-3.5-flash-lite"
+    # Tried in order when a model is rate limited or down (skipped when no key is set).
+    llm_fallbacks: list[str] = ["gemini/gemini-3.5-flash-lite"]
 
     # Vector DB
     qdrant_url: str = "http://localhost:6333"
@@ -40,6 +42,7 @@ class Settings(BaseSettings):
     langfuse_public_key: SecretStr | None = None
     langfuse_secret_key: SecretStr | None = None
     langfuse_host: str = "http://localhost:3000"  # self-hosted: infra/docker/langfuse.yml
+    langfuse_ui_url: str | None = None  # where a browser opens traces, if not langfuse_host
     langfuse_tracing: bool = True  # tests set LANGFUSE_TRACING=false
     environment: str = "local"  # local | staging | production, on every trace
     release: str | None = None  # set by CI; else the git commit
@@ -48,6 +51,10 @@ class Settings(BaseSettings):
     # Auth
     supabase_url: str | None = None
     supabase_anon_key: SecretStr | None = None
+
+    # API and UI
+    require_user_keys: bool = True  # visitors bring their own Groq key; ours are never used
+    api_url: str = "http://localhost:8000"  # where the UI finds the API
 
     # Limits
     max_agent_steps: int = Field(default=8, ge=1, le=20)

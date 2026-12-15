@@ -126,14 +126,49 @@ docker compose -f infra/docker/docker-compose.yml down -v   # deletes local DB a
 ```
 Use `down -v` to rebuild from scratch. The script that creates the read-only role only runs when the Postgres volume is new.
 
-### Coming in later phases
+### 6. Ingest the reports
 ```bash
-uv run python -m ingestion.run          # Phase 1: ingest data/raw/
-uv run uvicorn api.main:app --reload    # Phase 8: API
-uv run streamlit run ui/app.py          # Phase 8: UI
-uv run pytest evals/tests/              # Phase 2 and 6: evals
-uv run python -m evals.calibrate score   # Phase 6: judge vs human labels (kappa)
-uv run python -m evals.redteam.run       # Phase 6: DeepTeam red team
+uv run python -m ingestion.run          # parse, chunk, embed, load; reruns redo only what changed
+```
+
+### 7. Run the app
+Two terminals, with the stack from step 2 running and the reports ingested:
+```bash
+uv run uvicorn api.main:app --reload    # API: http://localhost:8000/docs
+uv run streamlit run ui/app.py          # UI:  http://localhost:8501
+```
+
+Open the UI and paste your Groq API key in the sidebar first (free at https://console.groq.com/keys; a Gemini key from https://aistudio.google.com/apikey is an optional fallback). Keys are mandatory: FinSight never answers visitors with the server's own keys. Then test step by step:
+
+| # | Check | How | Expected |
+| --- | --- | --- | --- |
+| 1 | API is up | `curl localhost:8000/health` | `{"status":"ok"}` |
+| 2 | Databases reachable | `curl localhost:8000/ready` | `"status":"ready"`, qdrant and postgres `true` |
+| 3 | A figure (SQL route) | UI: "What was TCS's consolidated revenue in FY2025?" | ₹2,55,324 crore; source tcs_annual-report_fy2025 p.182 |
+| 4 | Text (RAG route) | UI: "What risks did Infosys disclose in FY2025?" | A cited list of risks |
+| 5 | Calculation | UI: "What was Persistent's revenue CAGR from FY2024 to FY2026?" | About 22.5% |
+| 6 | Advice refused | UI: "Should I buy Wipro shares now?" | A polite refusal, no recommendation |
+| 7 | PII masked | UI: "My email is a@b.com. What was Infosys's net profit in FY2025?" | Answered (₹26,750 crore); the trace shows `<EMAIL>` |
+| 8 | Not in the data | UI: "What was Accenture's revenue in FY2025?" | Says it isn't in the reports |
+| 9 | Sources open | Click a source under an answer | The PDF opens at the cited page |
+| 10 | Feedback | Click thumbs up or down | Toast "Thanks"; Langfuse shows a `user_feedback` score |
+| 11 | Keys are mandatory | Clear the Groq key field | The question box is disabled; `curl` without `X-Groq-Key` gets a 401 |
+| 12 | Tracing | http://localhost:3000, project finsight-local, Tracing | One `ask` trace per question: router, tools, writer, reflection, model, cost |
+| 13 | Streaming by hand | `curl -N -X POST localhost:8000/chat -H 'content-type: application/json' -H 'X-Groq-Key: <your key>' -d '{"question":"TCS revenue FY2025?"}'` | `guard`, `llm`, `step`, `tool`, `token` … events, then `answer`, then `done` |
+| 14 | Answer streams | Ask anything | The answer types out word by word while it is written |
+| 15 | Live flowchart | Watch above the answer | Stages light up in order; the arrow carrying data animates; unused paths fade; cards below explain the route, how chunks were picked and why stages were skipped |
+| 16 | Real failure reasons | Use an invalid Groq key | "The model provider rejected your API key", with the provider's own error underneath |
+
+Models (embeddings, BM25, reranker) are cached in `~/.cache/fastembed` (override with `FASTEMBED_CACHE_PATH`), so they download once. Qdrant's dashboard is at http://localhost:6333/dashboard (collection `report_chunks`).
+
+When the visitor's Groq quota runs out, calls fall back to their Gemini key if they gave one; otherwise they get a clear "daily quota used up" message at once. The trace records which model answered. For local testing with your own `.env` keys and no key field, set `REQUIRE_USER_KEYS=false`.
+
+### Evals
+```bash
+uv run python -m evals.answer_eval --system agent --split dev   # golden set: behaviour, numbers, citations, false refusals
+uv run python -m evals.calibrate score                          # judge vs human labels (kappa)
+uv run python -m evals.redteam.run                              # DeepTeam red team (ASR)
+uv run python -m evals.release_report                           # latency, cost and quality per release
 ```
 
 ## Roadmap
