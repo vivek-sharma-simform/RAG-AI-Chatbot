@@ -1,14 +1,16 @@
 # ui/
 
-Chat front end.
+Chat front end: Streamlit (`ui/app.py`), `uv run streamlit run ui/app.py`, http://localhost:8501.
+It is a plain client of the API (no imports from the rest of the repo), so it deploys free on
+Hugging Face Spaces or Streamlit Community Cloud. Next.js on Vercel may replace it later.
 
-- **Phase 8 start:** Streamlit or Chainlit (fastest path to a streaming chat).
-- **Later:** Next.js on Vercel for a polished UI.
+## What it shows
 
-## Must have
+- **Your own keys:** Groq (required) and Gemini (optional) in the sidebar, kept in the browser session and sent with each question only.
+- **Streaming answer:** typed out as the model writes it; a rejected draft clears and the rewrite streams in.
+- **Live flowchart** (`ui/pipeline.py`): the agent graph as an animated SVG. Question → PII guard → Router → Retrieval / SQL / Calculator → Writer ⇄ Reflection → Answer, with a direct Router → Answer path for refusals and a Langfuse bar under everything. The box at work pulses, the arrow carrying data animates, taken paths turn green and unused ones fade. Each box shows its result ("SQL route", "50→20→8 passages", "grounded ✓").
+- **Explanation cards** under the chart: why the router chose the route (with its own reasoning), how retrieval filtered → searched → reranked → kept chunks (pages and scores), the SQL figures and formulas, why skipped stages were not needed, the model and fallback per call, and the trace link.
+- **"How this was answered"** expander: the same as a text log, with an excerpt of every chunk the writer was given.
+- **Sources** that open the PDF at the cited page, the disclaimer, thumbs up/down (stored in Langfuse), a warning on answers that failed the grounding check, and the real reason when something fails.
 
-- Streaming answers
-- Citation side panel that opens the source page
-- Agent-step view (which nodes and tools ran)
-- Thumbs up / down, sent to `POST /feedback` and stored as a Langfuse score
-- Investment-advice disclaimer
+`st.html` sanitises with DOMPurify's HTML profile, which strips inline `<svg>`, so the chart is embedded as a `data:image/svg+xml` image (it keeps its CSS animations). `tests/unit/test_pipeline.py` covers the chart's states.

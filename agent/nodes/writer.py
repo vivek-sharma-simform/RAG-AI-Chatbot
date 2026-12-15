@@ -10,7 +10,7 @@ from pathlib import Path
 from langfuse import observe
 
 from agent.graph.state import AgentState, Evidence, Reply
-from core.llm import structured
+from core.llm import emit, structured
 from core.settings import get_settings
 from core.tracing import linked_prompt
 
@@ -93,8 +93,11 @@ async def writer(state: AgentState) -> AgentState:
     prompt = PROMPT.format(evidence=render(state["evidence"]), feedback=note)
     messages = [{"role": "system", "content": prompt},
                 {"role": "user", "content": state["question"]}]  # fmt: skip
+    # Stream the answer as it is written; a retry after reflection starts the draft afresh.
+    emit({"reset": {"attempt": state.get("retries", 0) + 1}})
     reply = await structured(get_settings().generator_model, messages, Reply, name="writer",
-                             prompt=version, temperature=0)  # fmt: skip
+                             prompt=version, on_text=lambda t: emit({"token": t}),
+                             temperature=0)  # fmt: skip
     if reply is None:
         answer = "Sorry, I could not put together an answer. Please try again."
         reply = Reply(behavior="abstain", answer=answer, citations=[])

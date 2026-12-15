@@ -22,7 +22,7 @@ Planned start: 2026-11-23. Planned production date: 2027-01-31.
 Update the status here (or in the project doc's phase tracker) as phases complete.
 
 ## Current phase
-Phase 7 (guardrails and security): in progress on `feat/guardrails`. Presidio PII masking and the false-refusal metric are in; the red team and verification of the router fixes wait on Groq's daily quota (100 requests a day per model). Phase 8 groundwork can start meanwhile.
+Phase 9 (CI/CD, deploy) is next. Phase 8 (API, UI) is done on `feat/api`: its done-when checks pass (provider-outage fallback test; the UI streams answers with citations). Phase 7 stays open only for runs that need Groq's daily quota (100 requests a day per model): the red team and the router-fix verification on Groq.
 
 ## Status
 | # | Status | Branch | Result |
@@ -34,6 +34,9 @@ Phase 7 (guardrails and security): in progress on `feat/guardrails`. Presidio PI
 | 4 | Done | `feat/agent` | Multi-step right behaviour 0.88 vs baseline 0.40; 8-step budget |
 | 5 | Done | `feat/observability` | Self-hosted Langfuse: latency, cost, scores per release |
 | 6 | Report pending | `eval/llm-judge` | Judge kappa 0.817 on 50 labels; DeepTeam red team built, first full run waits on Groq's daily quota |
-| 7 | In progress | `feat/guardrails` | Presidio PII masking; false refusal baseline 7.4% (gate 5%) |
+| 7 | In progress | `feat/guardrails` | Presidio PII masking; false refusal baseline 7.4% (gate 5%); red team waits on Groq quota |
+| 8 | Done | `feat/api` | FastAPI SSE gateway, Streamlit UI with token streaming and a live flowchart of each answer, bring-your-own-key, Groq -> Gemini fallback, problem+json errors with the real cause, unverified answers flagged |
 
-Still open: the agent on the full golden set (Jan 3 milestone, limited by Groq's daily quota) and reranker latency (11.5 s of a 13.9 s answer).
+Still open: the agent on the full golden set (Jan 3 milestone, limited by Groq's daily quota) and reranker latency (about 6 s per search on the laptop CPU; an int8 copy of the same model is 1.7x faster and is adopted only if the retrieval eval is unchanged on dev and test).
+
+Moved to Phase 9 because they belong with the hosted services: auth, per-user rate limits and daily budgets, and the semantic cache (company- and year-aware, so FY2024 and FY2025 never share an answer).

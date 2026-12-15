@@ -67,7 +67,10 @@ def parse_filters(query: str, growth_years: bool = False) -> SearchFilters:
 
 @cache
 def reranker(model: str) -> TextCrossEncoder:
-    return TextCrossEncoder(model)
+    """`model` is a fastembed model name, or `name@folder` for a local copy of that model
+    (such as an int8-quantised one); the copy keeps the name's tokenizer and config."""
+    name, _, folder = model.partition("@")
+    return TextCrossEncoder(name, specific_model_path=folder or None)
 
 
 def rerank_points(

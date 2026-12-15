@@ -9,7 +9,9 @@ uv run python -m agent.graph.build "How much did HCLTech's revenue grow in FY202
 """
 
 import asyncio
+import re
 import sys
+from collections.abc import AsyncIterator
 from functools import cache
 from typing import Any, cast
 
@@ -46,22 +48,67 @@ def build() -> CompiledStateGraph[AgentState, Any, AgentState, AgentState]:
     return graph.compile()
 
 
-async def ask(
+def describe(node: str, update: dict[str, Any]) -> dict[str, Any]:
+    """What a node did, for the UI's step view: decisions and counts, never evidence text."""
+    if node == "router" and "plan" in update:
+        plan = update["plan"]
+        planned = [
+            s.search_query
+            or (f"{s.metric.company} {s.metric.metric} {', '.join(s.metric.fiscal_years)}"
+                if s.metric else f"calculate {s.operation}")
+            for s in plan.steps
+        ]  # fmt: skip
+        return {"route": plan.route, "reason": plan.reason, "plan": planned,
+                "tools": [s.tool for s in plan.steps]}  # fmt: skip
+    if node == "execute" and "evidence" in update:
+        ev = update["evidence"]
+        passages = sorted({f"{c['doc']} p.{c['page_start']}" for c in ev.chunks if c.get("doc")})
+        figures = []
+        for m in ev.metrics:
+            what = f"{m.query.company} {m.query.metric}" if m.query else "lookup"
+            figures += [f"{what} {v.fiscal_year}: {v.value:,} {v.unit} "
+                        f"({v.source.doc} p.{v.source.page})" for v in m.values]  # fmt: skip
+            if not m.ok:
+                figures.append(f"{what}: {m.error}")
+        calcs = [f"{c.label}: {c.result.formula or c.result.value}" if c.result.ok
+                 else f"{c.label}: {c.result.error}" for c in ev.calcs]  # fmt: skip
+        return {"chunks": len(ev.chunks), "metrics": len(ev.metrics), "calculations": len(ev.calcs),
+                "passages": passages, "figures": figures, "calcs": calcs}  # fmt: skip
+    if node == "reflection":
+        return {"verified": update.get("verified"), "feedback": update.get("feedback", "")}
+    return {}
+
+
+async def stream(
     question: str,
     *,
     session_id: str | None = None,
     user_id: str | None = None,
     tags: list[str] | None = None,
-) -> AgentState:
-    """Run the agent on one question and return its final state, traced in Langfuse.
-
-    PII is masked (Presidio) before the question reaches any model or trace.
-    """
-    question = mask_text(question)
+) -> AsyncIterator[tuple[str, Any]]:
+    """Run the agent, yielding events as they happen, then ("done", final state):
+    ("step", {node, ...}) as each node finishes, ("token", text) as the answer is written,
+    ("reset", {attempt}) when a rejected draft is rewritten, ("llm", {model, tokens, ...}) per
+    model call, ("tool", {...}) per tool call, ("guard", {pii_masked}) first and ("traced",
+    {trace_id}) once the trace is closed. Traced in Langfuse; PII is masked (Presidio) before
+    any model or trace sees it."""
+    masked = mask_text(question)
+    found = sorted(set(re.findall(r"<[A-Z_]+>", masked)) - set(re.findall(r"<[A-Z_]+>", question)))
+    yield "guard", {"pii_masked": found, "question": masked}
+    question = masked
     with trace("ask", question, session_id=session_id, user_id=user_id, tags=tags) as root:
-        final = cast(AgentState, await build().ainvoke(
-            {"question": question, "steps": 0, "retries": 0}
-        ))  # fmt: skip
+        start: AgentState = {"question": question, "steps": 0, "retries": 0}
+        final = start
+        modes: Any = ["updates", "values", "custom"]
+        async for mode, chunk in build().astream(start, stream_mode=modes):
+            if mode == "values":
+                final = cast(AgentState, chunk)
+            elif mode == "custom":  # from nodes: answer tokens, draft resets, LLM-call details
+                kind, payload = next(iter(cast(dict[str, Any], chunk).items()))
+                yield kind, payload
+            else:
+                for node, update in cast(dict[str, Any], chunk).items():
+                    yield "step", {"node": node, **describe(node, update or {})}
         reply = final["reply"]
         root.update(
             output=reply.model_dump(),
@@ -69,7 +116,22 @@ async def ask(
                       "retries": final.get("retries", 0), "verified": final.get("verified")},
         )  # fmt: skip
         final["trace_id"] = root.trace_id
-    return final
+    yield "traced", {"trace_id": root.trace_id}
+    yield "done", final
+
+
+async def ask(
+    question: str,
+    *,
+    session_id: str | None = None,
+    user_id: str | None = None,
+    tags: list[str] | None = None,
+) -> AgentState:
+    """Run the agent on one question and return its final state (stream() without the steps)."""
+    async for kind, payload in stream(question, session_id=session_id, user_id=user_id, tags=tags):
+        if kind == "done":
+            return cast(AgentState, payload)
+    raise RuntimeError("the agent stream ended without a final state")
 
 
 if __name__ == "__main__":
