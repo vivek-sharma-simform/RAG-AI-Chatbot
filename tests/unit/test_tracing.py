@@ -1,10 +1,11 @@
 """Tracing masks PII before export and stays off in tests."""
 
-from core.tracing import enabled, linked_prompt, mask, mask_text
+from core.tracing import enabled, linked_prompt, mask
+from guardrails.input.pii import mask_text
 
 
 def test_pii_is_masked() -> None:
-    text = "Mail a.b@example.co.in, PAN ABCDE1234F, call +91 9876543210, Aadhaar 1234 5678 9012."
+    text = "Mail a.b@example.co.in, PAN ABCDE1234F, call +91 9876543210, Aadhaar 2345 6789 0124."
     assert mask_text(text) == "Mail <EMAIL>, PAN <PAN>, call <PHONE>, Aadhaar <AADHAAR>."
 
 

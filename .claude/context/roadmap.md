@@ -22,7 +22,7 @@ Planned start: 2026-11-23. Planned production date: 2027-01-31.
 Update the status here (or in the project doc's phase tracker) as phases complete.
 
 ## Current phase
-Phase 7 (guardrails and security): next, on `feat/guardrails`. Add a guardrail only where the red team shows a breach, plus Presidio PII masking and a SELECT-only SQL check (non-negotiables 5 and 6, needed whatever the red team finds).
+Phase 7 (guardrails and security): in progress on `feat/guardrails`. Presidio PII masking and the false-refusal metric are in; the red team and verification of the router fixes wait on Groq's daily quota (100 requests a day per model). Phase 8 groundwork can start meanwhile.
 
 ## Status
 | # | Status | Branch | Result |
@@ -34,6 +34,6 @@ Phase 7 (guardrails and security): next, on `feat/guardrails`. Add a guardrail o
 | 4 | Done | `feat/agent` | Multi-step right behaviour 0.88 vs baseline 0.40; 8-step budget |
 | 5 | Done | `feat/observability` | Self-hosted Langfuse: latency, cost, scores per release |
 | 6 | Report pending | `eval/llm-judge` | Judge kappa 0.817 on 50 labels; DeepTeam red team built, first full run waits on Groq's daily quota |
-| 7 | Next | `feat/guardrails` | |
+| 7 | In progress | `feat/guardrails` | Presidio PII masking; false refusal baseline 7.4% (gate 5%) |
 
 Still open: the agent on the full golden set (Jan 3 milestone, limited by Groq's daily quota) and reranker latency (11.5 s of a 13.9 s answer).

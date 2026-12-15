@@ -221,3 +221,10 @@ The judge (`evals/judge.py`, rubric `evals/prompts/judge.md`) is `gemini/gemini-
 - The first scoring run failed silently: Gemini 3.x rejects `temperature`, and `UnsupportedParamsError` is a `BadRequestError`, so `core.llm.structured` counted it as bad JSON and returned None. It now re-raises config errors.
 
 `uv run python -m evals.calibrate score` reruns it (verdicts are cached in `.cache/judge`). Red teaming is in `evals/redteam/` (DeepTeam).
+
+## Phase 7: guardrails (in progress, 2026-12-15)
+
+- PII masking moved from regexes to Presidio (`guardrails/input/pii.py`): checksum-validated Aadhaar, Indian phone formats, PAN, passport, voter ID, card, IBAN, IP. Report figures and executives' names are kept (`tests/unit/test_pii.py`).
+- `answer_eval` reports `false_refusal`: an answerable case refused, abstained or bounced with a clarifying question. Baseline on the 27 answerable cases answered so far: **7.4%** (pos-068 abstained, pos-081 asked to clarify), above the 5% gate.
+- Router prompt: PII placeholders are ignored instead of refused (new cases neg-063, neg-064), and "clarify" only when no company is named; off-topic is refuse. To be verified on the golden set when Groq's quota allows.
+- Red team: the first full DeepTeam run waits on Groq's daily request cap (100 a day for every model on the free tier, including the router's gpt-oss-20b).
