@@ -23,6 +23,9 @@ from pipeline import Pipeline  # ui/pipeline.py: Streamlit puts this folder on t
 API = os.environ.get("API_URL", "http://localhost:8000").rstrip("/")  # from this server
 # The API as the visitor's browser reaches it (source PDF links); differs inside containers.
 PUBLIC_API = os.environ.get("PUBLIC_API_URL", API).rstrip("/")
+# Where citation links open the PDF: the API's /sources route by default; on HF Spaces only the UI
+# port is public, so SOURCES_URL points at the public dataset's pdfs/ folder instead.
+SOURCES = os.environ.get("SOURCES_URL", f"{PUBLIC_API}/sources").rstrip("/")
 MAX_TURNS = 3  # earlier question/answer pairs sent with a question (the API's limit)
 EXAMPLES = [
     "What was TCS's consolidated revenue in FY2025?",
@@ -88,7 +91,7 @@ def citations_md(citations: list[dict[str, Any]]) -> str:
         seen.add((c["doc"], c["page"]))
         page = f"#page={c['page']}" if c["page"] else ""
         label = f"{c['doc']}" + (f", p.{c['page']}" if c["page"] else "")
-        lines.append(f"- [{label}]({PUBLIC_API}/sources/{c['doc']}.pdf{page})")
+        lines.append(f"- [{label}]({SOURCES}/{c['doc']}.pdf{page})")
     return "\n".join(lines)
 
 
