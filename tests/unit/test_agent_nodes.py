@@ -85,6 +85,17 @@ def test_non_document_citations_are_dropped() -> None:
     assert drop_non_documents(r).citations == [Citation(doc="tcs_annual-report_fy2025", page=182)]
 
 
+def test_an_abstention_never_keeps_a_fake_citation() -> None:
+    r = reply("That is not in my data.", ("FIGURES", 1)).model_copy(update={"behavior": "abstain"})
+    assert drop_non_documents(r).citations == []
+
+
+def test_an_answer_keeps_a_lone_fake_citation_so_the_retry_names_it() -> None:
+    r = reply("₹2,55,324 crore", ("FIGURES", 1))
+    assert drop_non_documents(r).citations == [Citation(doc="FIGURES", page=1)]
+    assert "[FIGURES p.1] is not one of the sources" in problems(r, evidence())
+
+
 def test_retry_stops_at_budget() -> None:
     assert retry_or_end({"verified": False, "retries": 1, "steps": 4}) == "writer"
     assert retry_or_end({"verified": False, "retries": 1, "steps": 8}) == "end"

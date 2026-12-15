@@ -69,9 +69,15 @@ def problems(reply: Reply, evidence: Evidence) -> list[str]:
 
 
 def drop_non_documents(reply: Reply) -> Reply:
-    """Remove citations that name no report (e.g. "CALCULATIONS"), if real ones remain."""
+    """Remove citations that name no report (e.g. "CALCULATIONS" or "FIGURES").
+
+    An answer keeps them when no real one remains, so the retry feedback can name them; an
+    abstention, refusal or question is never checked against sources, so it loses them always
+    (a link to "FIGURES.pdf" helps nobody).
+    """
     real = [c for c in reply.citations if "_annual-report_" in c.doc and c.page is not None]
-    return reply.model_copy(update={"citations": real}) if real else reply
+    keep = real or reply.behavior != "answer"
+    return reply.model_copy(update={"citations": real}) if keep else reply
 
 
 @observe(name="reflection", as_type="evaluator")

@@ -19,7 +19,7 @@
 | Evaluation | RAGAS, DeepEval, DeepTeam (red team) | promptfoo (needs Node 20+), garak, PyRIT |
 | Monitoring | Sentry, Grafana Cloud, UptimeRobot | - |
 | CI/CD | GitHub Actions, GHCR | - |
-| Hosting | Google Cloud Run | Hugging Face Spaces, Render, Koyeb |
+| Hosting | Streamlit Community Cloud (free, no card) | Docker image on Cloud Run or HF Spaces (paid since 2026) |
 | Secrets | GitHub Secrets, Doppler | - |
 | IaC | Terraform (optional) | - |
 
