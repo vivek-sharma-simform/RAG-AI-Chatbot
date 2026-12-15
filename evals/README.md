@@ -81,7 +81,7 @@ What it shows:
 - **Dev and test now agree within about 0.06** on hit@5 (71 vs 31 cases); with v0 the test split had only 16 cases and differed by 0.27.
 - RRF ties are not ordered consistently, so a case near rank 5 can flip between runs.
 
-Next levers for Phase 3, each to be measured against this: company and year filters from the router, a reranker (bge-reranker-base), and more candidates per vector.
+Phase 3 measured filters, more candidates and rerankers against this; see "Phase 3 retrieval experiments" below.
 
 ## Answer baseline (2026-12-14, golden v1, first 128 of 154 cases)
 
@@ -112,3 +112,42 @@ The first scoring had numbers at 0.70; 11 of its 17 misses were the eval's fault
 - When a case has a calculated figure (growth, ratio), only that figure is required; its inputs are there to source it.
 - `expected_numbers` entries can list `alternatives`: other correct values for another definition, basis or scale (TCS's 6,01,546 permanent employees or 6,31,858 in the BRSR table; US$ 1.186 bn or 1,186.05 million; Coforge EPS 123.01, or 127.16 for continuing operations).
 - Numbers the question did not ask for were dropped (pos-030, pos-077, pos-078), and pos-036 was reworded because the FY2025 report states both the old and the new payout policy.
+
+## Phase 3 retrieval experiments (2026-12-15)
+
+`agent/tools/vector_search.py` adds each change as an option, and `evals.retrieval_baseline` switches them on one at a time, so every row is measured against the same floor:
+
+```bash
+uv run python -m evals.retrieval_baseline --name filters --filters --candidates 50
+uv run python -m evals.retrieval_baseline --name rerank20 --filters --candidates 50 --rerank 20
+```
+
+Tuned on the dev split (71 cases); the main rows were then checked once on the test split (31 cases). Latency is per query on the laptop CPU (i5-13420H).
+
+| Experiment | Dev hit@5 | Dev MRR@10 | Dev text / numbers / multi | Test hit@5 | Latency |
+| --- | --- | --- | --- | --- | --- |
+| Baseline: hybrid search, RRF, no filters | 0.437 | 0.259 | 0.58 / 0.40 / 0.20 | 0.387 | 23 ms |
+| + company and year filters | 0.521 | 0.321 | 0.68 / 0.48 / 0.27 | - | 24 ms |
+| + filters, 50 candidates per vector | 0.535 | 0.309 | 0.71 / 0.48 / 0.27 | 0.516 | 27 ms |
+| + filters, add the year before for growth questions | 0.535 | 0.309 | 0.71 / 0.48 / 0.27 | - | 24 ms |
+| + filters, results split evenly by company | 0.493 | 0.330 | 0.68 / 0.48 / 0.13 | - | 24 ms |
+| + rerank top 50, ms-marco-MiniLM-L-6 | 0.465 | 0.336 | 0.81 / 0.20 / 0.20 | - | 3.7 s |
+| + rerank top 50, jina-reranker-v1-turbo | 0.437 | 0.317 | 0.71 / 0.20 / 0.27 | - | 4.6 s |
+| + rerank top 50, bge-reranker-base | 0.676 | 0.376 | 0.81 / 0.76 / 0.27 | - | 26 s |
+| **+ rerank top 20, bge-reranker-base (default)** | **0.676** | **0.407** | 0.81 / 0.76 / 0.27 | **0.645** | **6.8 s** |
+| + rerank top 30, bge-reranker-base | 0.648 | 0.402 | 0.81 / 0.76 / 0.13 | - | 9.6 s |
+| + rerank top 10, bge-reranker-v2-m3 (int8) | 0.620 | 0.464 | 0.77 / 0.64 / 0.27 | - | 5.9 s |
+| + rerank top 20, bge-reranker-v2-m3 (int8) | 0.746 | 0.480 | 0.84 / 0.84 / 0.40 | 0.516 | 13.7 s |
+| + rerank top 30, bge-reranker-v2-m3 (int8) | 0.761 | 0.489 | 0.81 / 0.92 / 0.40 | - | 22.7 s |
+
+The default is now company and year filters, 50 candidates per vector, and bge-reranker-base re-scoring the top 20 fused results: hit@5 0.437 to 0.676 on dev, 0.387 to 0.645 on test.
+
+What it shows:
+- **Filters are free.** Plain rules pull the company and year out of the question (look-alikes such as HCL Infosystems, L&T and Mahindra & Mahindra match nothing); +8 points at no cost.
+- **More candidates alone do nothing, but they set the reranker's ceiling.** With filters the right page is in the top 5 for 55% of dev cases, the top 20 for 80%, and the top 50 for 93%.
+- **Not every reranker suits financial reports.** The MS MARCO-style MiniLM and Jina models push tables down and halve the score on numeric questions; the BGE models handle tables.
+- **Reranking 20 beats reranking 50** for bge-reranker-base: the same hit@5, a better MRR, and a quarter of the latency.
+- **The dev winner did not hold on test.** bge-reranker-v2-m3 led on dev (0.746) but fell to 0.516 on test, while bge-reranker-base held (0.676 to 0.645). Tuning on dev and checking test once caught it.
+- **Multi-step questions stay low** with every setting (0.27 on dev): a comparison across companies or years needs one search per part, which is the Phase 4 planner's job. Splitting one search's results by company made them worse.
+- **Still short of the 0.85 gate, and slow.** 6.8 s a query is too slow for a chat reply on this CPU; options are a hosted reranker, a GPU, or reranking only for text questions once the router sends numbers to SQL.
+
