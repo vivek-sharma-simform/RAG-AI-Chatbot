@@ -107,21 +107,26 @@ def load_file(client: QdrantClient, in_file: Path, force: bool) -> int:
 def search(
     client: QdrantClient,
     query: str,
-    company: str | None = None,
-    fiscal_year: str | None = None,
+    company: str | list[str] | None = None,
+    fiscal_year: str | list[str] | None = None,
     limit: int = 5,
+    candidates: int = 20,
 ) -> list[models.ScoredPoint]:
-    """Hybrid search: top 20 by each vector, fused with reciprocal rank fusion (RRF)."""
-    conditions = [
-        models.FieldCondition(key=key, match=models.MatchValue(value=value))
-        for key, value in (("company", company), ("fiscal_year", fiscal_year))
-        if value
-    ]
+    """Hybrid search: the top `candidates` by each vector, fused with reciprocal rank fusion.
+
+    company and fiscal_year filter both vectors; a list matches any of its values.
+    """
+    conditions = []
+    for key, value in (("company", company), ("fiscal_year", fiscal_year)):
+        if isinstance(value, list):
+            conditions.append(models.FieldCondition(key=key, match=models.MatchAny(any=value)))
+        elif value:
+            conditions.append(models.FieldCondition(key=key, match=models.MatchValue(value=value)))
     where = models.Filter(must=conditions) if conditions else None
     return client.query_points(
         COLLECTION,
         prefetch=[
-            models.Prefetch(query=doc, using=name, filter=where, limit=20)
+            models.Prefetch(query=doc, using=name, filter=where, limit=candidates)
             for name, doc in vectors(query, query=True).items()
         ],
         query=models.FusionQuery(fusion=models.Fusion.RRF),

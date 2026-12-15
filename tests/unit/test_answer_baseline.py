@@ -34,3 +34,17 @@ def test_check() -> None:
         "cited_retrieved": True,
         "cited_expected": False,  # p71 repeats the figure but the case cites p120
     }
+
+
+def test_alternatives_and_derived() -> None:
+    usd = Number(value=1.186, unit="usd_bn", alternatives=[1186.05])
+    assert has_number(usd, "Revenue was USD 1,186.05 Million.")
+    case = GoldenCase.model_validate({
+        "id": "pos-901", "category": "ratio", "query": "Mphasis FY2024 net margin?",
+        "expected_behavior": "answer", "expected_route": "multi",
+        "expected_numbers": [{"value": 15548.2, "unit": "million"},
+                             {"value": 11.71, "unit": "percent", "derived": True}],
+    })  # fmt: skip
+    row = {"behavior": "answer", "answer": "The net margin was 11.7%.", "citations": [],
+           "chunks": []}  # fmt: skip
+    assert check(case, row)["numbers"] is True  # only the calculated figure is required
