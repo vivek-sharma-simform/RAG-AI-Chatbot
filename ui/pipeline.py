@@ -97,7 +97,7 @@ class Pipeline:
         self.stages[key].headline = text
 
     def activate(self, key: str) -> None:
-        if self.stages[key].state in ("waiting", "done"):
+        if self.stages[key].state in ("waiting", "done", "retry"):
             self.stages[key].state = "active"
 
     def update(self, name: str, data: dict[str, Any]) -> None:
@@ -291,17 +291,44 @@ class Pipeline:
             return "used"
         return "idle"
 
+    def status(self) -> str | None:
+        """What is happening right now, in words, until the final answer is in (then None)."""
+        if self.stages["answer"].state in ("done", "error") or any(
+            stage.state == "error" for stage in self.stages.values()
+        ):
+            return None
+        if self.stages["reflection"].state == "retry":
+            return "A claim wasn't backed by the sources: rewriting the answer…"
+        doing = {
+            "guard": "Checking your question for personal data…",
+            "router": "Planning how to answer…",
+            "vector_search": "Searching the reports…",
+            "sql_query": "Looking up the figures…",
+            "calculator": "Calculating…",
+            "writer": f"{self.stages['writer'].headline.capitalize() or 'Writing'}…",
+            "reflection": "Checking every claim against the sources…",
+            "answer": "Finishing…",
+        }
+        active = [doing[k] for k, s in self.stages.items() if s.state == "active" and k in doing]
+        return active[-1] if active else "Working…"  # the furthest stage in progress
+
     def html(self) -> str:
-        """An SVG flowchart of the agent graph, lit up as the question moves through it, with the
-        plain-language explanation of every stage in cards underneath."""
-        # st.html sanitises with DOMPurify's HTML profile, which strips inline <svg>; an <img>
-        # with a data: URI survives, scales to the column and still runs the CSS animations.
+        """The flowchart and, under it, the explanation cards."""
+        return self.chart() + self.cards_html()
+
+    def chart(self) -> str:
+        """The flowchart alone. st.html sanitises with DOMPurify's HTML profile, which strips
+        inline <svg>; an <img> with a data: URI survives, scales and keeps its animations."""
         image = base64.b64encode(self.svg().encode()).decode()
         return (
-            f"<style>{CARD_CSS}</style><div class='fs'>"
-            f'<img class="fs-img" alt="How this question flowed through FinSight" '
-            f'src="data:image/svg+xml;base64,{image}"/>{self.cards()}</div>'
+            '<img style="width:100%;height:auto;display:block;margin:4px 0 6px" '
+            f'alt="How this question flowed through FinSight" '
+            f'src="data:image/svg+xml;base64,{image}"/>'
         )
+
+    def cards_html(self) -> str:
+        """The plain-language explanation of every stage that has started."""
+        return f"<style>{CARD_CSS}</style>{self.cards()}"
 
     def svg(self) -> str:
         parts: list[str] = []

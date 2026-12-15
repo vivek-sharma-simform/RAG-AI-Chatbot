@@ -42,6 +42,7 @@ class Settings(BaseSettings):
     langfuse_public_key: SecretStr | None = None
     langfuse_secret_key: SecretStr | None = None
     langfuse_host: str = "http://localhost:3000"  # self-hosted: infra/docker/langfuse.yml
+    langfuse_ui_url: str | None = None  # where a browser opens traces, if not langfuse_host
     langfuse_tracing: bool = True  # tests set LANGFUSE_TRACING=false
     environment: str = "local"  # local | staging | production, on every trace
     release: str | None = None  # set by CI; else the git commit

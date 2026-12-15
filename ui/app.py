@@ -20,7 +20,9 @@ import streamlit as st
 from pipeline import Pipeline  # ui/pipeline.py: Streamlit puts this folder on the path
 
 # Standalone on purpose (no imports from the backend), so the UI deploys on its own.
-API = os.environ.get("API_URL", "http://localhost:8000").rstrip("/")
+API = os.environ.get("API_URL", "http://localhost:8000").rstrip("/")  # from this server
+# The API as the visitor's browser reaches it (source PDF links); differs inside containers.
+PUBLIC_API = os.environ.get("PUBLIC_API_URL", API).rstrip("/")
 EXAMPLES = [
     "What was TCS's consolidated revenue in FY2025?",
     "Compare Infosys and TCS consolidated profit for FY2026.",
@@ -85,17 +87,33 @@ def citations_md(citations: list[dict[str, Any]]) -> str:
         seen.add((c["doc"], c["page"]))
         page = f"#page={c['page']}" if c["page"] else ""
         label = f"{c['doc']}" + (f", p.{c['page']}" if c["page"] else "")
-        lines.append(f"- [{label}]({API}/sources/{c['doc']}.pdf{page})")
+        lines.append(f"- [{label}]({PUBLIC_API}/sources/{c['doc']}.pdf{page})")
     return "\n".join(lines)
 
 
-def draw(live: Any, pipe: Pipeline, text: str, log: list[str], *, typing: bool) -> None:
-    """Redraw the turn in progress: the pipeline diagram, the answer so far and the text log."""
-    with live.container():
-        st.html(pipe.html())
+def answer_card(text: str, *, key: str, working: str | None = None) -> None:
+    """The answer, highlighted so it stands out from the process details around it. While
+    `working` is set the answer isn't final yet: say what is happening above the draft."""
+    with st.container(key=f"answer-{key}"):
+        st.markdown("**💬 Answer**")
+        if working:
+            st.caption(f"⏳ {working}")
         if text:
-            st.markdown(text + (" ▌" if typing else ""))
+            st.markdown(text)
+
+
+def draw(live: Any, pipe: Pipeline, text: str, log: list[str], *, typing: bool) -> None:
+    """Redraw the turn in progress: the answer so far on top, then the live flowchart, then
+    the explanation cards and text log."""
+    with live.container():
+        shown = text + (" ▌" if typing else "") if text else ""
+        working = pipe.status()
+        if working and text:
+            working += " (draft: not final until it passes the check)"
+        answer_card(shown, key=f"live-{time.monotonic_ns()}", working=working)  # fresh key
+        st.html(pipe.chart())
         with st.expander("How this was answered (live)"):
+            st.html(pipe.cards_html())
             st.markdown("\n".join(log))
 
 
@@ -184,8 +202,7 @@ def describe_tool(call: dict[str, Any]) -> list[str]:
 def show(turn: dict[str, Any], index: int) -> None:
     """One assistant turn: the answer (or the reason it failed), sources, how it was answered,
     the disclaimer and feedback buttons."""
-    if turn.get("pipeline"):
-        st.html(Pipeline.from_dict(turn["pipeline"]).html())
+    pipe = Pipeline.from_dict(turn["pipeline"]) if turn.get("pipeline") else None
     if "error" in turn:
         st.error(f"**Couldn't answer.** {turn['error']}")
         if turn.get("cause"):
@@ -194,13 +211,17 @@ def show(turn: dict[str, Any], index: int) -> None:
         if turn.get("verified") is False:
             st.warning("This answer could not be fully verified against the sources after two "
                        "rewrites. Check the cited pages.")  # fmt: skip
-        st.markdown(turn["answer"])
+        answer_card(turn["answer"], key=str(index))
         if turn.get("citations"):
             with st.expander(f"Sources ({len(turn['citations'])})"):
                 st.markdown(citations_md(turn["citations"]))
-    if turn.get("log"):
+    if pipe:
+        st.html(pipe.chart())
+    if turn.get("log") or pipe:
         with st.expander("How this was answered"):
-            st.markdown("\n".join(turn["log"]))
+            if pipe:
+                st.html(pipe.cards_html())
+            st.markdown("\n".join(turn.get("log", [])))
     if "error" in turn:
         return
     st.caption(turn.get("disclaimer", ""))
@@ -217,6 +238,12 @@ def show(turn: dict[str, Any], index: int) -> None:
 
 
 st.set_page_config(page_title="FinSight", page_icon="📊")
+# Answer cards (st.container(key="answer-…") gets the class st-key-answer-…).
+st.html(
+    "<style>[class*='st-key-answer-']{border:1px solid rgba(31,157,85,.35);"
+    "border-left:6px solid #1f9d55;border-radius:10px;padding:10px 14px 4px;"
+    "background:rgba(31,157,85,.07)}</style>"
+)
 st.session_state.setdefault("session_id", uuid.uuid4().hex)
 st.session_state.setdefault("history", [])
 st.session_state.setdefault("voted", {})

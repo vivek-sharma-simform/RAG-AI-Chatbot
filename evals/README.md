@@ -150,6 +150,7 @@ What it shows:
 - **Reranking 20 beats reranking 50** for bge-reranker-base: the same hit@5, a better MRR, and a quarter of the latency.
 - **The dev winner did not hold on test.** bge-reranker-v2-m3 led on dev (0.746) but fell to 0.516 on test, while bge-reranker-base held (0.676 to 0.645). Tuning on dev and checking test once caught it.
 - **Multi-step questions stay low** with every setting (0.27 on dev): a comparison across companies or years needs one search per part, which is the Phase 4 planner's job. Splitting one search's results by company made them worse.
+- **Quantising the reranker costs accuracy (Phase 8, 2026-12-15).** An int8 copy of the same bge-reranker-base (onnxruntime dynamic quantisation) is 1.7x faster (6.0 s to 3.5 s for 20 passages) but scored hit@5 0.603 vs 0.671 for fp32 on dev (recall@5 0.58 vs 0.64, MRR 0.402 vs 0.405), so it was rejected without running test. Threads and batch sizes change nothing (scores identical, at most 5.4 s to 5.0 s). `agent.tools.vector_search.reranker` accepts `name@folder` for such local copies.
 - **Still short of the 0.85 gate, and slow.** 6.8 s a query is too slow for a chat reply on this CPU; options are a hosted reranker, a GPU, or reranking only for text questions once the router sends numbers to SQL.
 
 

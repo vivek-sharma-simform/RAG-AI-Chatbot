@@ -133,3 +133,30 @@ def test_an_unverified_answer_is_flagged_and_every_calculation_counts() -> None:
     pipe.update("answer", {"behavior": "answer", "citations": [{}], "verified": False})
     assert pipe.stages["reflection"].headline == "unverified ⚠"
     assert "Not fully verified" in pipe.stages["answer"].detail[-1]
+
+
+def test_the_answer_card_says_what_is_happening_until_the_final_answer() -> None:
+    pipe = Pipeline()
+    assert pipe.status() == "Checking your question for personal data…"
+    pipe.update("guard", {"pii_masked": []})
+    assert pipe.status() == "Planning how to answer…"
+    pipe.update("step", {"node": "router", "route": "rag", "tools": ["vector_search"]})
+    assert pipe.status() == "Searching the reports…"
+    pipe.update("step", {"node": "execute"})
+    pipe.update("reset", {"attempt": 1})
+    assert pipe.status() == "Writing draft 1…"
+    pipe.update("step", {"node": "writer"})
+    assert pipe.status() == "Checking every claim against the sources…"
+    pipe.update("step", {"node": "reflection", "verified": False, "feedback": "x"})
+    assert pipe.status() == "A claim wasn't backed by the sources: rewriting the answer…"
+    pipe.update("answer", {"behavior": "answer", "citations": []})
+    assert pipe.status() is None
+
+
+def test_a_rewritten_draft_is_shown_as_being_checked_again() -> None:
+    pipe = Pipeline()
+    pipe.update("step", {"node": "reflection", "verified": False, "feedback": "x"})
+    pipe.update("reset", {"attempt": 2})
+    pipe.update("step", {"node": "writer"})
+    assert pipe.status() == "Checking every claim against the sources…"
+    assert pipe.retried  # the rewrite loop stays lit on the chart

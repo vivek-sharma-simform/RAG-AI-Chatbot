@@ -37,6 +37,6 @@ Phase 9 (CI/CD, deploy) is next. Phase 8 (API, UI) is done on `feat/api`: its do
 | 7 | In progress | `feat/guardrails` | Presidio PII masking; false refusal baseline 7.4% (gate 5%); red team waits on Groq quota |
 | 8 | Done | `feat/api` | FastAPI SSE gateway, Streamlit UI with token streaming and a live flowchart of each answer, bring-your-own-key, Groq -> Gemini fallback, problem+json errors with the real cause, unverified answers flagged |
 
-Still open: the agent on the full golden set (Jan 3 milestone, limited by Groq's daily quota) and reranker latency (about 6 s per search on the laptop CPU; an int8 copy of the same model is 1.7x faster and is adopted only if the retrieval eval is unchanged on dev and test).
+Still open: the agent on the full golden set (Jan 3 milestone, limited by Groq's daily quota) and reranker latency (about 6 s per search on the laptop CPU; an int8 copy is 1.7x faster but lost 7 points of hit@5 on dev, so it was rejected; options left are a GPU or hosted reranker, or the semantic cache for repeat questions).
 
 Moved to Phase 9 because they belong with the hosted services: auth, per-user rate limits and daily budgets, and the semantic cache (company- and year-aware, so FY2024 and FY2025 never share an answer).

@@ -117,7 +117,11 @@ def trace_url(trace_id: str | None) -> str | None:
     """The Langfuse page for this answer's trace, or None when tracing is off."""
     if not (trace_id and enabled()):
         return None
-    return str(client().get_trace_url(trace_id=trace_id))
+    url = str(client().get_trace_url(trace_id=trace_id))
+    settings = get_settings()
+    if settings.langfuse_ui_url:  # e.g. the API reaches Langfuse at host.docker.internal
+        url = url.replace(settings.langfuse_host.rstrip("/"), settings.langfuse_ui_url.rstrip("/"))
+    return url
 
 
 @router.post("/chat")

@@ -167,3 +167,17 @@ def test_provider_errors_show_the_providers_own_message() -> None:
     assert chat.cause(err) == (
         "ServiceUnavailableError from gemini: This model is currently experiencing high demand."
     )
+
+
+def test_trace_links_point_where_a_browser_can_open_them(monkeypatch: pytest.MonkeyPatch) -> None:
+    from core.settings import get_settings
+
+    class FakeClient:
+        def get_trace_url(self, trace_id: str) -> str:
+            return f"http://host.docker.internal:3000/project/p/traces/{trace_id}"
+
+    monkeypatch.setattr(chat, "enabled", lambda: True)
+    monkeypatch.setattr(chat, "client", lambda: FakeClient())
+    monkeypatch.setattr(get_settings(), "langfuse_host", "http://host.docker.internal:3000")
+    monkeypatch.setattr(get_settings(), "langfuse_ui_url", "http://localhost:3000")
+    assert chat.trace_url("abc") == "http://localhost:3000/project/p/traces/abc"
