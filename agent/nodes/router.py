@@ -5,11 +5,15 @@ code: steps with missing fields, calculator inputs that point at anything but an
 sql_query step, and steps beyond the budget are dropped before anything runs.
 """
 
+import asyncio
 from pathlib import Path
+
+from langfuse import observe
 
 from agent.graph.state import AgentState, Plan, Route, Step
 from core.llm import structured
 from core.settings import get_settings
+from core.tracing import linked_prompt
 
 PROMPT = Path("agent/prompts/router.md").read_text()  # once, not inside the event loop
 MAX_PLAN_STEPS = 5
@@ -50,13 +54,16 @@ def route_of(plan: Plan, steps: list[Step]) -> Route:
     return "sql" if steps and steps[0].tool == "sql_query" else "rag"
 
 
+@observe(name="router", as_type="chain")
 async def router(state: AgentState) -> AgentState:
     settings = get_settings()
+    version = await asyncio.to_thread(linked_prompt, "router", PROMPT)
     messages = [
         {"role": "system", "content": PROMPT},
         {"role": "user", "content": state["question"]},
     ]
-    plan = await structured(settings.router_model, messages, Plan, temperature=0)
+    plan = await structured(settings.router_model, messages, Plan, name="router",
+                            prompt=version, temperature=0)  # fmt: skip
     if plan is None:  # the model never produced a valid plan: fall back to a text search
         plan = Plan(reason="no valid plan", route="rag", message="", steps=[])
     limit = min(MAX_PLAN_STEPS, settings.max_agent_steps - 2)  # leave room for the writer

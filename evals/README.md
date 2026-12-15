@@ -182,3 +182,23 @@ What it shows:
 - **The writer is the weak link.** It still skips the middle year of a range (pos-044, pos-074), gives a growth amount without the percentage (pos-071), and abstained once with both figures in hand (pos-068). Prompt rules have stopped helping; options are a higher reasoning effort, a stronger writer model, or formatting such answers in code.
 - **False premises are half-solved.** "Why did TCS revenue fall?" is corrected; the unit-trap premises (neg-043, neg-044) get the right facts but not the correct_premise label, or a clarifying question instead.
 - Not yet run on the whole golden set: Groq's free tier allows about 50 agent questions a day on gpt-oss-120b.
+
+## Phase 5: observability (2026-12-15)
+
+Every agent run is one Langfuse trace (self-hosted, `infra/docker/langfuse.yml`), tagged with the release (git commit), environment, session and user:
+
+```
+AGENT ask 13.86s
+  CHAIN router 1.16s
+    GENERATION router 1.12s  groq/openai/gpt-oss-20b  2,352 tokens  $0.00019  prompt router v1
+  CHAIN execute 11.45s
+    TOOL vector_search 11.45s
+  CHAIN writer 1.23s
+    GENERATION writer 1.19s  groq/openai/gpt-oss-120b  2,594 tokens  $0.00044  prompt writer v1
+  EVALUATOR reflection 0.00s
+```
+
+- Cost is what the calls would cost at the paid tier's prices (LiteLLM's price list); the free tier costs nothing.
+- Emails, PAN, Aadhaar and phone numbers are masked before export, and in the question before it reaches a model.
+- `answer_eval --system agent` attaches each case's checks and Ragas scores to its trace, so `uv run python -m evals.release_report` prints latency, cost and quality per release.
+- The first trace already shows the next target: reranking is 11.5 s of a 13.9 s answer.

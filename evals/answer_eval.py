@@ -56,6 +56,7 @@ from agent.graph.state import Reply
 from agent.nodes.writer import contexts
 from core.llm import api_key, structured
 from core.settings import get_settings
+from core.tracing import client, enabled, release
 from evals.golden import GoldenCase, Number, load
 from ingestion.loaders.chunks_to_qdrant import connect, search
 
@@ -66,20 +67,20 @@ KEEP = ["doc", "page_start", "page_end", "text"]
 JUDGED = ["faithfulness", "context_recall"]
 
 
-async def answer_baseline(query: str) -> dict[str, Any]:
+async def answer_baseline(query: str, case_id: str) -> dict[str, Any]:
     chunks = [p.payload or {} for p in search(connect(), query, limit=5)]
     context = "\n\n".join(f"[{c['doc']} p.{c['page_start']}]\n{c['text']}" for c in chunks)
     messages = [
         {"role": "system", "content": PROMPT.format(context=context)},
         {"role": "user", "content": query},
     ]
-    reply = await structured(get_settings().generator_model, messages, Reply)
+    reply = await structured(get_settings().generator_model, messages, Reply, name="baseline")
     fields = reply.model_dump() if reply else {"behavior": "error", "answer": "", "citations": []}
     return {**fields, "chunks": [{k: c[k] for k in KEEP} for c in chunks]}
 
 
-async def answer_agent(query: str) -> dict[str, Any]:
-    final = await ask_agent(query)
+async def answer_agent(query: str, case_id: str) -> dict[str, Any]:
+    final = await ask_agent(query, tags=["eval", case_id])
     return {
         **final["reply"].model_dump(),
         "chunks": [{k: c[k] for k in KEEP} for c in contexts(final["evidence"])]
@@ -88,6 +89,8 @@ async def answer_agent(query: str) -> dict[str, Any]:
         "route": final["plan"].route,
         "steps": final.get("steps", 0),
         "verified": final.get("verified", False),
+        "trace_id": final.get("trace_id"),
+        "release": release(),
     }
 
 
@@ -202,7 +205,8 @@ def main() -> None:
         for i, case in enumerate(cases, 1):
             if case.id in saved:
                 continue
-            row = {"id": case.id, "model": model, **asyncio.run(SYSTEMS[args.system](case.query))}
+            answer = asyncio.run(SYSTEMS[args.system](case.query, case.id))
+            row = {"id": case.id, "model": model, **answer}
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
             f.flush()
             saved[case.id] = row
@@ -235,6 +239,27 @@ def main() -> None:
               "rows": json.loads(table.to_json(orient="records"))}  # fmt: skip
     out.write_text(json.dumps(result, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
     print(f"wrote {out}")
+    if enabled():
+        send_scores(rows, table)
+
+
+def send_scores(rows: list[dict[str, Any]], table: pd.DataFrame) -> None:
+    """Attach each case's checks and Ragas scores to its Langfuse trace, so quality can be
+    compared per release next to latency and cost. Score ids are fixed, so a rerun updates."""
+    lf = client()
+    traced = {r["id"]: r["trace_id"] for r in rows if r.get("trace_id")}
+    for record in table.to_dict(orient="records"):
+        trace_id = traced.get(str(record["id"]))
+        if not trace_id:
+            continue
+        for name in CHECKS + JUDGED:
+            value = record.get(name)
+            if value is None or pd.isna(value):
+                continue
+            lf.create_score(name=name, value=float(value), trace_id=trace_id,
+                            score_id=f"{trace_id}-{name}", data_type="NUMERIC")  # fmt: skip
+    lf.flush()
+    print(f"sent scores for {len(traced)} traces to Langfuse")
 
 
 if __name__ == "__main__":

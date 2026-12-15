@@ -80,3 +80,4 @@ class AgentState(TypedDict, total=False):
     steps: int  # LLM and tool calls so far, against settings.max_agent_steps
     retries: int  # writer retries after reflection
     verified: bool  # reflection passed
+    trace_id: str  # the Langfuse trace of this run, for attaching scores later

@@ -4,11 +4,15 @@ refuse and clarify routes skip the tools and the writer: respond() returns the r
 message as the reply.
 """
 
+import asyncio
 from pathlib import Path
+
+from langfuse import observe
 
 from agent.graph.state import AgentState, Evidence, Reply
 from core.llm import structured
 from core.settings import get_settings
+from core.tracing import linked_prompt
 
 PROMPT = Path("agent/prompts/writer.md").read_text()  # once, not inside the event loop
 
@@ -81,19 +85,23 @@ def render(evidence: Evidence) -> str:
     return "\n\n".join(parts) or "(nothing found)"
 
 
+@observe(name="writer", as_type="chain")
 async def writer(state: AgentState) -> AgentState:
+    version = await asyncio.to_thread(linked_prompt, "writer", PROMPT)
     feedback = state.get("feedback", "")
     note = f"\nYour previous draft was rejected: {feedback} Fix this.\n" if feedback else ""
     prompt = PROMPT.format(evidence=render(state["evidence"]), feedback=note)
     messages = [{"role": "system", "content": prompt},
                 {"role": "user", "content": state["question"]}]  # fmt: skip
-    reply = await structured(get_settings().generator_model, messages, Reply, temperature=0)
+    reply = await structured(get_settings().generator_model, messages, Reply, name="writer",
+                             prompt=version, temperature=0)  # fmt: skip
     if reply is None:
         answer = "Sorry, I could not put together an answer. Please try again."
         reply = Reply(behavior="abstain", answer=answer, citations=[])
     return {"reply": reply, "steps": state.get("steps", 0) + 1}
 
 
+@observe(name="respond", as_type="chain")
 async def respond(state: AgentState) -> AgentState:
     plan = state["plan"]
     behavior = "refuse" if plan.route == "refuse" else "clarify"
