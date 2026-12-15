@@ -1,0 +1,20 @@
+# Only what the serving image needs goes in (see infra/docker/app.Dockerfile); never secrets or data.
+*
+!pyproject.toml
+!uv.lock
+!core/
+!agent/
+!api/
+!guardrails/
+!ui/
+!ingestion/__init__.py
+!ingestion/loaders/__init__.py
+!ingestion/loaders/chunks_to_qdrant.py
+!data/manifest.csv
+!scripts/__init__.py
+!scripts/prefetch_models.py
+!scripts/qdrant_snapshot.py
+!infra/docker/start.sh
+**/__pycache__
+**/.env
+**/.env.*

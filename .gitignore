@@ -39,3 +39,6 @@ infra/terraform/.terraform/
 # OS
 .DS_Store
 /.cache/
+
+# Qdrant snapshots (scripts/qdrant_snapshot.py)
+data/snapshots/
