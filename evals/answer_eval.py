@@ -183,11 +183,16 @@ def main() -> None:
     parser.add_argument("--split", choices=["dev", "test", "all"], default="dev")
     parser.add_argument("--route", choices=["sql", "rag", "multi", "refuse"], help="only these")
     parser.add_argument("--limit", type=int, help="only the first N cases")
+    parser.add_argument("--ids", help="only these case ids, comma-separated")
     parser.add_argument("--fresh", action="store_true", help="delete saved answers first")
     args = parser.parse_args()
 
     cases = [c for c in load() if args.split in ("all", c.split)]
-    cases = [c for c in cases if args.route in (None, c.expected_route)][: args.limit]
+    cases = [c for c in cases if args.route in (None, c.expected_route)]
+    if args.ids:
+        wanted = set(args.ids.split(","))
+        cases = [c for c in cases if c.id in wanted]
+    cases = cases[: args.limit]
     settings = get_settings()
     model = settings.generator_model
     if args.system == "agent":

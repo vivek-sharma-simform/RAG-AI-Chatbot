@@ -35,7 +35,7 @@ Alongside: Langfuse tracing, offline ingestion, CI/CD with an eval gate, monitor
 | [`api/`](api/) | FastAPI app: routes, auth, rate limiting, caching, SSE streaming |
 | [`ui/`](ui/) | Chat front end (Streamlit or Chainlit first, Next.js later) |
 | [`guardrails/`](guardrails/) | Input, retrieval and output safety checks |
-| [`evals/`](evals/) | Golden dataset, DeepEval/RAGAS tests, promptfoo red team, judge calibration |
+| [`evals/`](evals/) | Golden dataset, RAGAS tests, LLM judge and calibration, DeepTeam red team |
 | [`observability/`](observability/) | Langfuse setup, dashboards, online evaluators |
 | [`infra/`](infra/) | Dockerfiles, docker compose, Terraform |
 | [`data/`](data/) | Local raw and processed documents (gitignored) and the poisoned test corpus |
@@ -61,7 +61,7 @@ Alongside: Langfuse tracing, offline ingestion, CI/CD with an eval gate, monitor
 | Backend | FastAPI | - |
 | Guardrails | LLM Guard, Presidio, NeMo Guardrails / Guardrails AI, Llama Guard | - |
 | Observability | Langfuse | Arize Phoenix, LangSmith |
-| Evaluation | RAGAS, DeepEval, promptfoo | - |
+| Evaluation | RAGAS, DeepEval, DeepTeam | - |
 | Monitoring | Sentry, Grafana Cloud, UptimeRobot | - |
 | CI/CD and hosting | GitHub Actions, GHCR, Google Cloud Run | HF Spaces, Render, Koyeb |
 
@@ -132,7 +132,8 @@ uv run python -m ingestion.run          # Phase 1: ingest data/raw/
 uv run uvicorn api.main:app --reload    # Phase 8: API
 uv run streamlit run ui/app.py          # Phase 8: UI
 uv run pytest evals/tests/              # Phase 2 and 6: evals
-npx promptfoo redteam run -c evals/redteam/promptfooconfig.yaml   # Phase 6: red team
+uv run python -m evals.calibrate score   # Phase 6: judge vs human labels (kappa)
+uv run python -m evals.redteam.run       # Phase 6: DeepTeam red team
 ```
 
 ## Roadmap

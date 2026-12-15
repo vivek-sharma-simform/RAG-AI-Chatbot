@@ -2,7 +2,7 @@
 
 ## Pipeline
 ```
-PR -> ruff/mypy/pytest -> integration (docker compose) -> EVAL GATE -> promptfoo red team
+PR -> ruff/mypy/pytest -> integration (docker compose) -> EVAL GATE -> DeepTeam red team
 merge -> build Docker image -> push GHCR -> Cloud Run staging -> smoke tests
       -> MANUAL APPROVAL -> Cloud Run production -> monitor
 gate fails -> PR blocked

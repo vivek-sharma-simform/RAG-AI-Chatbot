@@ -16,7 +16,7 @@
 | Frontend | Streamlit / Chainlit -> Next.js on Vercel | - |
 | Guardrails | LLM Guard, Presidio, NeMo Guardrails or Guardrails AI, Llama Guard | - |
 | Observability | Langfuse (cloud hobby or self-hosted) | Arize Phoenix, LangSmith |
-| Evaluation | RAGAS, DeepEval, promptfoo, garak | - |
+| Evaluation | RAGAS, DeepEval, DeepTeam (red team) | promptfoo (needs Node 20+), garak, PyRIT |
 | Monitoring | Sentry, Grafana Cloud, UptimeRobot | - |
 | CI/CD | GitHub Actions, GHCR | - |
 | Hosting | Google Cloud Run | Hugging Face Spaces, Render, Koyeb |
