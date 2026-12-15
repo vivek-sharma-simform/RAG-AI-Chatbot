@@ -1,6 +1,6 @@
 """The plain answer checks: numbers with units, citations, behaviour."""
 
-from evals.answer_baseline import check, has_number
+from evals.answer_eval import check, has_number
 from evals.golden import GoldenCase, Number
 
 
@@ -33,7 +33,9 @@ def test_check() -> None:
         "numbers": True,
         "cited_retrieved": True,
         "cited_expected": False,  # p71 repeats the figure but the case cites p120
+        "route": None,  # only the agent reports a route
     }
+    assert check(case, row | {"route": "sql"})["route"] is True
 
 
 def test_alternatives_and_derived() -> None:

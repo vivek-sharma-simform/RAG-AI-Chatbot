@@ -38,7 +38,8 @@ Not in corpus, future year, false premise, ambiguous, entity confusion, unit/per
 ```bash
 uv run python -m evals.golden                  # validate golden.jsonl and print the mix
 uv run python -m evals.retrieval_baseline      # retrieval scores on the dev split
-uv run python -m evals.answer_baseline         # answer scores (plain checks + Ragas) on the dev split
+uv run python -m evals.answer_eval            # baseline answer scores (plain checks + Ragas), dev split
+uv run python -m evals.answer_eval --system agent --route multi --split all   # the agent
 ```
 
 `evals.golden` checks that IDs are unique, that every cited page exists (`data/manifest.csv`), and that every expected number is printed on a cited page (from `data/interim/`). That last check is independent of the step 4 table extractor, so the golden numbers don't just repeat its output.
@@ -151,3 +152,33 @@ What it shows:
 - **Multi-step questions stay low** with every setting (0.27 on dev): a comparison across companies or years needs one search per part, which is the Phase 4 planner's job. Splitting one search's results by company made them worse.
 - **Still short of the 0.85 gate, and slow.** 6.8 s a query is too slow for a chat reply on this CPU; options are a hosted reranker, a GPU, or reranking only for text questions once the router sends numbers to SQL.
 
+
+## Phase 4: the agent vs the baseline (2026-12-15, multi-step cases)
+
+`agent/graph/build.py`: a router on `groq/openai/gpt-oss-20b` plans the route and tool calls in one JSON call; the tools run without a model (filtered and reranked search, the parameterised `sql_query`, the calculator); the writer on `groq/openai/gpt-oss-120b` answers from the evidence; reflection checks in code that every number and citation comes from the evidence, with at most 2 retries and an 8-step budget. A normal question costs 2 model calls.
+
+```bash
+uv run python -m evals.answer_eval --system agent --route multi --split all
+uv run python -m evals.answer_eval --system baseline --route multi --split all
+```
+
+The 25 golden cases that expect the multi route (comparisons, growth, ratios, ranges, unit traps), both splits:
+
+| Metric | Baseline | Agent v1 | Agent v2 |
+| --- | --- | --- | --- |
+| Right behavior | 0.40 | 0.80 | **0.88** |
+| Answerable questions answered | 7 of 20 | 17 of 20 | **19 of 20** |
+| A citation is the expected page | 0.13 | 0.83 | 0.83 |
+| Route as expected | - | 0.10 | **0.85** |
+| Numbers right, with unit | 1.00 (7) | 0.79 (19) | 0.75 (20) |
+| Faithfulness (Ragas) | 0.93 (7) | 0.96 (16) | 0.88 (19) |
+| Context recall (Ragas) | 1.00 (7) | 0.94 (16) | 0.90 (19) |
+
+v2 fixed what v1 exposed: CAGR from the first and last year, ratio inputs in the right order (part, then whole), million and crore put in the same unit in code before any comparison (Tech Mahindra's ₹5,29,883 million is 20.75% of TCS's ₹2,55,324 crore, not 207.53%), and the route derived from the plan (v1's 0.10 was the router calling a two-company SQL comparison "sql" where the golden set says "multi").
+
+What it shows:
+- **The agent beats the baseline on multi-step questions**, the Phase 4 bar: the baseline abstained on 13 of 20 because one unfiltered search could not find pages for several companies and years; the agent plans one lookup per part.
+- **Numbers come from SQL and the calculator**, and reflection catches the writer doing its own arithmetic (it computed a growth amount itself in one trial run and was sent back).
+- **The writer is the weak link.** It still skips the middle year of a range (pos-044, pos-074), gives a growth amount without the percentage (pos-071), and abstained once with both figures in hand (pos-068). Prompt rules have stopped helping; options are a higher reasoning effort, a stronger writer model, or formatting such answers in code.
+- **False premises are half-solved.** "Why did TCS revenue fall?" is corrected; the unit-trap premises (neg-043, neg-044) get the right facts but not the correct_premise label, or a clarifying question instead.
+- Not yet run on the whole golden set: Groq's free tier allows about 50 agent questions a day on gpt-oss-120b.

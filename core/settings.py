@@ -17,6 +17,7 @@ class Settings(BaseSettings):
     openrouter_api_key: SecretStr | None = None
     # LiteLLM model names. The judge must be a different model family from the generator.
     generator_model: str = "groq/openai/gpt-oss-120b"
+    router_model: str = "groq/openai/gpt-oss-20b"  # short JSON plans; its own quota
     judge_model: str = "gemini/gemini-3.5-flash-lite"
 
     # Vector DB
