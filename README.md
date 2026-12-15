@@ -3,7 +3,7 @@
 An agentic RAG chatbot that answers questions about public companies' annual reports with cited sources. It is built and deployed using only free tiers, as a hands-on way to learn agentic AI, LLM-as-Judge evaluation, guardrails, observability and production delivery.
 
 - **Try it live:** [finsight-simform.streamlit.app](https://finsight-simform.streamlit.app/) (bring your own free Groq key)
-- **Learn how it works:** [FinSight, explained](https://vivek-sharma-simform.github.io/RAG-AI-Chatbot/), an animated walkthrough of chunking, embeddings, hybrid search, the agent, guardrails, observability and evaluation (source: [`docs/finsight-explained.html`](docs/finsight-explained.html))
+- **Learn how it works:** [FinSight, explained](https://vivek-sharma-simform.github.io/RAG-AI-Chatbot/), an animated walkthrough of chunking, embeddings, hybrid search, the agent, guardrails, observability and evaluation (source: [`https://vivek-sharma-simform.github.io/RAG-AI-Chatbot/`](https://vivek-sharma-simform.github.io/RAG-AI-Chatbot/))
 
 > Example: *"Compare Infosys and TCS operating margins over the last 3 years and explain the main risks each one disclosed."*
 
