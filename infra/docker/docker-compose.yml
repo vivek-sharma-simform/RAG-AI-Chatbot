@@ -1,5 +1,5 @@
 # Local stack for development and integration tests.
-# Langfuse is not here yet: use Langfuse Cloud (free hobby tier) until Phase 5.
+# Langfuse runs separately: infra/docker/langfuse.yml.
 name: finsight
 
 services:

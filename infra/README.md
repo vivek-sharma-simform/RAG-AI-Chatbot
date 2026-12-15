@@ -2,7 +2,7 @@
 
 | Folder | Contents |
 | --- | --- |
-| `docker/` | `Dockerfile` for the API, and `docker-compose.yml` for the local stack (Qdrant, Postgres; Langfuse is added in Phase 5, use Langfuse Cloud until then) |
+| `docker/` | `Dockerfile` for the API, `docker-compose.yml` for the local stack (Qdrant, Postgres), and `langfuse.yml` for self-hosted Langfuse (its own compose project; secrets from `langfuse-secrets.sh`) |
 | `terraform/` | Optional: Cloud Run services, secrets and service accounts |
 
 ## Environments

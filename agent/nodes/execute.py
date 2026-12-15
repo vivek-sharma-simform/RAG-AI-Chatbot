@@ -8,12 +8,14 @@ the numbers it works on come from Postgres, never from the model.
 import asyncio
 from functools import cache
 
+from langfuse import observe
 from qdrant_client import QdrantClient
 
 from agent.graph.state import AgentState, Calc, Evidence, Step
 from agent.tools.calculator import Calculation, CalculationResult, calculate
 from agent.tools.sql_query import MetricQuery, MetricResult, sql_query
 from agent.tools.vector_search import vector_search
+from core.tracing import client
 from ingestion.loaders.chunks_to_qdrant import connect
 
 MAX_CHUNKS = 8
@@ -55,6 +57,7 @@ def run_calc(step: Step, results: dict[int, MetricResult]) -> Calc:
     return Calc(operation=step.operation, label=label, result=calculate(calc))
 
 
+@observe(name="execute", as_type="chain")
 async def execute(state: AgentState) -> AgentState:
     steps = state["plan"].steps
     per_search = max(2, MAX_CHUNKS // max(1, sum(s.tool == "vector_search" for s in steps)))
@@ -62,16 +65,26 @@ async def execute(state: AgentState) -> AgentState:
     results: dict[int, MetricResult] = {}
     seen: set[str] = set()
     for number, step in enumerate(steps, 1):
-        if step.tool == "vector_search" and step.search_query:
-            points = await asyncio.to_thread(vector_search, qdrant(), step.search_query, per_search)
-            for p in points:
-                if str(p.id) not in seen and p.payload:
-                    seen.add(str(p.id))
-                    evidence.chunks.append(p.payload)
-        elif step.tool == "sql_query" and step.metric:
-            result = await sql_query(MetricQuery(**step.metric.model_dump()))
-            results[number] = result
-            evidence.metrics.append(result)
-        elif step.tool == "calculator":
-            evidence.calcs.append(run_calc(step, results))
+        with client().start_as_current_observation(
+            name=step.tool, as_type="tool", input=step.model_dump(exclude_none=True)
+        ) as span:
+            if step.tool == "vector_search" and step.search_query:
+                query = step.search_query
+                points = await asyncio.to_thread(vector_search, qdrant(), query, per_search)
+                found = [p.payload for p in points if p.payload]
+                span.update(output=[f"{c['doc']} p.{c['page_start']}" for c in found])
+                for p in points:
+                    if str(p.id) not in seen and p.payload:
+                        seen.add(str(p.id))
+                        evidence.chunks.append(p.payload)
+            elif step.tool == "sql_query" and step.metric:
+                result = await sql_query(MetricQuery(**step.metric.model_dump()))
+                span.update(output=result.model_dump(), level="DEFAULT" if result.ok else "ERROR")
+                results[number] = result
+                evidence.metrics.append(result)
+            elif step.tool == "calculator":
+                calc = run_calc(step, results)
+                span.update(output=calc.model_dump(),
+                            level="DEFAULT" if calc.result.ok else "ERROR")  # fmt: skip
+                evidence.calcs.append(calc)
     return {"evidence": evidence, "steps": state.get("steps", 0) + len(steps)}

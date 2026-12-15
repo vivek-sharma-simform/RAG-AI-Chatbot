@@ -14,6 +14,8 @@ after that the last draft is returned, marked unverified.
 
 import re
 
+from langfuse import observe
+
 from agent.graph.state import AgentState, Evidence, Reply
 from agent.nodes.writer import contexts
 from core.settings import get_settings
@@ -72,6 +74,7 @@ def drop_non_documents(reply: Reply) -> Reply:
     return reply.model_copy(update={"citations": real}) if real else reply
 
 
+@observe(name="reflection", as_type="evaluator")
 async def reflection(state: AgentState) -> AgentState:
     reply = drop_non_documents(state["reply"])
     found = problems(reply, state["evidence"])

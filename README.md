@@ -94,7 +94,12 @@ docker compose -f infra/docker/docker-compose.yml up -d --wait
 | Qdrant | http://localhost:6333/dashboard | REST 6333, gRPC 6334 |
 | Postgres | `localhost:5433` | Port 5433 avoids clashing with a host Postgres. `finsight` is the admin user; `finsight_ro` is the agent's read-only user. |
 
-Langfuse is not in the local stack yet; use Langfuse Cloud until Phase 5.
+Langfuse (tracing, prompt versions, eval scores) runs as a separate stack, so `down -v` on one never deletes the other. It needs about 2 GB of RAM while it runs:
+```bash
+infra/docker/langfuse-secrets.sh   # once: random secrets and API keys in infra/docker/.env.langfuse (git-ignored)
+docker compose -f infra/docker/langfuse.yml --env-file infra/docker/.env.langfuse up -d --wait
+```
+Copy `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` from `infra/docker/.env.langfuse` into `.env`. The UI is at http://localhost:3000: sign in as `admin@finsight.local` with `LANGFUSE_ADMIN_PASSWORD` from the same file. Without the keys, or with `LANGFUSE_TRACING=false`, the agent runs untraced.
 
 ### 3. Get the reports
 The corpus is the 10 Nifty IT companies for FY2024 to FY2026: 30 PDFs, about 380 MB. The PDFs are not in git. `data/manifest.csv` lists each file's source URL and sha256.

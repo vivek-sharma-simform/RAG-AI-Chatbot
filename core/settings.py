@@ -39,7 +39,10 @@ class Settings(BaseSettings):
     # Observability
     langfuse_public_key: SecretStr | None = None
     langfuse_secret_key: SecretStr | None = None
-    langfuse_host: str = "https://cloud.langfuse.com"
+    langfuse_host: str = "http://localhost:3000"  # self-hosted: infra/docker/langfuse.yml
+    langfuse_tracing: bool = True  # tests set LANGFUSE_TRACING=false
+    environment: str = "local"  # local | staging | production, on every trace
+    release: str | None = None  # set by CI; else the git commit
     sentry_dsn: SecretStr | None = None
 
     # Auth

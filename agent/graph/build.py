@@ -21,6 +21,7 @@ from agent.nodes.execute import execute
 from agent.nodes.reflection import reflection, retry_or_end
 from agent.nodes.router import router
 from agent.nodes.writer import respond, writer
+from core.tracing import client, mask_text, trace
 
 
 def after_router(state: AgentState) -> str:
@@ -44,14 +45,35 @@ def build() -> CompiledStateGraph[AgentState, Any, AgentState, AgentState]:
     return graph.compile()
 
 
-async def ask(question: str) -> AgentState:
-    """Run the agent on one question and return its final state."""
-    final = await build().ainvoke({"question": question, "steps": 0, "retries": 0})
-    return cast(AgentState, final)
+async def ask(
+    question: str,
+    *,
+    session_id: str | None = None,
+    user_id: str | None = None,
+    tags: list[str] | None = None,
+) -> AgentState:
+    """Run the agent on one question and return its final state, traced in Langfuse.
+
+    PII is masked before the question reaches any model (regex for now, Presidio in Phase 7).
+    """
+    question = mask_text(question)
+    with trace("ask", question, session_id=session_id, user_id=user_id, tags=tags) as root:
+        final = cast(AgentState, await build().ainvoke(
+            {"question": question, "steps": 0, "retries": 0}
+        ))  # fmt: skip
+        reply = final["reply"]
+        root.update(
+            output=reply.model_dump(),
+            metadata={"route": final["plan"].route, "steps": final.get("steps", 0),
+                      "retries": final.get("retries", 0), "verified": final.get("verified")},
+        )  # fmt: skip
+        final["trace_id"] = root.trace_id
+    return final
 
 
 if __name__ == "__main__":
-    final = asyncio.run(ask(" ".join(sys.argv[1:])))
+    final = asyncio.run(ask(" ".join(sys.argv[1:]), tags=["cli"]))
+    client().flush()  # send the trace before the process exits
     print("route:", final["plan"].route, "| steps:", final["steps"],
           "| retries:", final.get("retries", 0), "| verified:", final.get("verified"))  # fmt: skip
     for step in final["plan"].steps:
@@ -60,3 +82,4 @@ if __name__ == "__main__":
     print(f"\n[{reply.behavior}] {reply.answer}")
     for c in reply.citations:
         print(f"  - {c.doc} p.{c.page}")
+    print("trace:", client().get_trace_url(trace_id=final["trace_id"]))
