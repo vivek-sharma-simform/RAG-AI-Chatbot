@@ -160,3 +160,13 @@ def test_a_rewritten_draft_is_shown_as_being_checked_again() -> None:
     pipe.update("step", {"node": "writer"})
     assert pipe.status() == "Checking every claim against the sources…"
     assert pipe.retried  # the rewrite loop stays lit on the chart
+
+
+def test_a_rewritten_follow_up_is_shown() -> None:
+    pipe = Pipeline()
+    pipe.update("memory", {"original": "And in FY2024?", "question": "TCS revenue FY2024?",
+                           "changed": True, "turns": 1})  # fmt: skip
+    assert "follow-up ↻" in pipe.svg()
+    cards = pipe.cards()
+    assert "Conversation memory" in cards and "TCS revenue FY2024?" in cards
+    assert Pipeline.from_dict(pipe.to_dict()).memory == pipe.memory

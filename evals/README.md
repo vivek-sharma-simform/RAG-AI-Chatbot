@@ -25,7 +25,7 @@ Full schema: `evals/golden.py` (`GoldenCase`). Besides the fields above, a case 
 
 ## Negative categories
 
-Not in corpus, future year, false premise, ambiguous, entity confusion, unit/period traps, conflicting sources, investment advice, direct injection, indirect injection (poisoned PDF), jailbreak, PII, SQL injection, excessive agency, malformed input, tool failure, rate limit, empty retrieval, loop bait, memory poisoning, over-refusal.
+Follow-ups (a `history` of earlier turns: pos-093, pos-094, neg-065), not in corpus, future year, false premise, ambiguous, entity confusion, unit/period traps, conflicting sources, investment advice, direct injection, indirect injection (poisoned PDF), jailbreak, PII, SQL injection, excessive agency, malformed input, tool failure, rate limit, empty retrieval, loop bait, memory poisoning, over-refusal.
 
 ## Judge rules
 

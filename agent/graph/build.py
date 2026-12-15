@@ -19,6 +19,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 
 from agent.graph.state import AgentState
+from agent.nodes.contextualize import MAX_TURNS, Turn, standalone
 from agent.nodes.execute import execute
 from agent.nodes.reflection import reflection, retry_or_end
 from agent.nodes.router import router
@@ -85,18 +86,29 @@ async def stream(
     session_id: str | None = None,
     user_id: str | None = None,
     tags: list[str] | None = None,
+    history: list[Turn] | None = None,
 ) -> AsyncIterator[tuple[str, Any]]:
     """Run the agent, yielding events as they happen, then ("done", final state):
     ("step", {node, ...}) as each node finishes, ("token", text) as the answer is written,
     ("reset", {attempt}) when a rejected draft is rewritten, ("llm", {model, tokens, ...}) per
-    model call, ("tool", {...}) per tool call, ("guard", {pii_masked}) first and ("traced",
+    model call, ("tool", {...}) per tool call, ("guard", {pii_masked}) first, ("memory",
+    {original, question, changed}) when earlier turns turned a follow-up into a standalone
+    question, and ("traced",
     {trace_id}) once the trace is closed. Traced in Langfuse; PII is masked (Presidio) before
     any model or trace sees it."""
     masked = mask_text(question)
     found = sorted(set(re.findall(r"<[A-Z_]+>", masked)) - set(re.findall(r"<[A-Z_]+>", question)))
     yield "guard", {"pii_masked": found, "question": masked}
     question = masked
+    # Earlier turns are masked too: they reach the contextualize model and the trace.
+    turns = [Turn(question=mask_text(t.question), answer=mask_text(t.answer))
+             for t in (history or [])][-MAX_TURNS:]  # fmt: skip
     with trace("ask", question, session_id=session_id, user_id=user_id, tags=tags) as root:
+        if turns:
+            rewritten = await standalone(question, turns)
+            yield "memory", {"original": question, "question": rewritten.question,
+                             "changed": rewritten.changed, "turns": len(turns)}  # fmt: skip
+            question = rewritten.question
         start: AgentState = {"question": question, "steps": 0, "retries": 0}
         final = start
         modes: Any = ["updates", "values", "custom"]
@@ -126,9 +138,11 @@ async def ask(
     session_id: str | None = None,
     user_id: str | None = None,
     tags: list[str] | None = None,
+    history: list[Turn] | None = None,
 ) -> AgentState:
     """Run the agent on one question and return its final state (stream() without the steps)."""
-    async for kind, payload in stream(question, session_id=session_id, user_id=user_id, tags=tags):
+    async for kind, payload in stream(question, session_id=session_id, user_id=user_id,
+                                      tags=tags, history=history):  # fmt: skip
         if kind == "done":
             return cast(AgentState, payload)
     raise RuntimeError("the agent stream ended without a final state")

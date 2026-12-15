@@ -1,5 +1,6 @@
 """The API with the agent faked: SSE event order, user keys, errors as problem+json."""
 
+import asyncio
 import json
 from collections.abc import AsyncIterator
 from typing import Any
@@ -180,4 +181,45 @@ def test_trace_links_point_where_a_browser_can_open_them(monkeypatch: pytest.Mon
     monkeypatch.setattr(chat, "client", lambda: FakeClient())
     monkeypatch.setattr(get_settings(), "langfuse_host", "http://host.docker.internal:3000")
     monkeypatch.setattr(get_settings(), "langfuse_ui_url", "http://localhost:3000")
-    assert chat.trace_url("abc") == "http://localhost:3000/project/p/traces/abc"
+    assert asyncio.run(chat.trace_url("abc")) == "http://localhost:3000/project/p/traces/abc"
+
+
+def test_earlier_turns_reach_the_agent_so_follow_ups_work(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: dict[str, Any] = {}
+
+    async def remembering(question: str, **kw: Any) -> AsyncIterator[tuple[str, Any]]:
+        seen.update(kw)
+        yield "memory", {"original": question, "question": "TCS revenue FY2024?",
+                         "changed": True, "turns": 1}  # fmt: skip
+        async for item in fake_stream(question):
+            if item[0] == "done":
+                yield item
+
+    monkeypatch.setattr(chat, "stream", remembering)
+    body = {
+        "question": "And in FY2024?",
+        "history": [{"question": "TCS revenue FY2025?", "answer": "₹2,55,324 crore"}],
+    }
+    got = events(client.post("/chat", json=body, headers=KEY).text)
+    assert [t.question for t in seen["history"]] == ["TCS revenue FY2025?"]
+    assert got[0] == ("memory", {"original": "And in FY2024?", "question": "TCS revenue FY2024?",
+                                 "changed": True, "turns": 1})  # fmt: skip
+
+
+def test_history_is_bounded() -> None:
+    turns = [{"question": f"q{n}", "answer": "a"} for n in range(4)]
+    response = client.post("/chat", json={"question": "x", "history": turns}, headers=KEY)
+    assert response.status_code == 422  # at most 3 earlier turns
+
+
+def test_langfuse_failing_never_breaks_an_answer(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Rejecting:
+        def get_trace_url(self, trace_id: str) -> str:
+            raise RuntimeError("UnauthorizedError: invalid credentials")
+
+    monkeypatch.setattr(chat, "enabled", lambda: True)
+    monkeypatch.setattr(chat, "client", lambda: Rejecting())
+    monkeypatch.setattr(chat, "stream", fake_stream)
+    got = events(client.post("/chat", json={"question": "x"}, headers=KEY).text)
+    answer = dict(got)["answer"]
+    assert answer["answer"] == "₹2,55,324 crore" and answer["trace_url"] is None

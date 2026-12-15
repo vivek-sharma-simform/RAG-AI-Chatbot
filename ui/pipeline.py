@@ -83,6 +83,7 @@ class Pipeline:
     stages: dict[str, Stage] = field(default_factory=lambda: {k: Stage() for k, _, _ in STAGES})
     route_taken: str | None = None
     retried: bool = False  # reflection sent a draft back at least once
+    memory: dict[str, Any] | None = None  # the "memory" event: a follow-up made standalone
 
     def __post_init__(self) -> None:
         self.stages["guard"].state = "active"
@@ -102,7 +103,9 @@ class Pipeline:
 
     def update(self, name: str, data: dict[str, Any]) -> None:
         """Apply one SSE event."""
-        if name == "guard":
+        if name == "memory":
+            self.memory = data
+        elif name == "guard":
             masked = data.get("pii_masked") or []
             found = (f"Found and masked {', '.join(masked)}, so the models only ever see the "
                      "placeholder." if masked else "No personal data found.")  # fmt: skip
@@ -366,7 +369,8 @@ class Pipeline:
             f'style="stroke:{stroke};fill:{fill}" class="n-{lf.state} lf"/>'
             f'<text class="t" x="{W / 2}" y="{LF_Y + 17}">{escape(label)}</text>'
         )
-        parts.append(node("question", "❓", "Question", "", "done", 84))
+        rewritten = "follow-up ↻" if self.memory and self.memory.get("changed") else ""
+        parts.append(node("question", "❓", "Question", rewritten, "done", 84))
         for key, icon, title in STAGES:
             if key in POS:
                 stage = self.stages[key]
@@ -386,6 +390,22 @@ class Pipeline:
     def cards(self) -> str:
         """The explanation of each stage that has started, in flow order."""
         out = []
+        if self.memory:
+            stroke, fill = COLOURS["done"]
+            turns = self.memory.get("turns", 0)
+            if self.memory.get("changed"):
+                lines = [f"Your message: “{self.memory.get('original', '')}”",
+                         f"Read with the last {turns} turn(s) as: “{self.memory.get('question')}”",
+                         "Everything below works on that standalone question."]  # fmt: skip
+            else:
+                lines = [f"Checked against the last {turns} turn(s): the question stands on its "
+                         "own, so it was used as written."]  # fmt: skip
+            body = "".join(f"<li>{escape(line)}</li>" for line in lines)
+            out.append(
+                f'<div class="card" style="border-left-color:{stroke};background:{fill}">'
+                '<div class="ch">🧠 <b>Conversation memory</b><span class="badge" '
+                f'style="color:{stroke}">done</span></div><ul>{body}</ul></div>'
+            )
         for key, icon, title in STAGES:
             stage = self.stages[key]
             if stage.state == "waiting":
@@ -412,6 +432,7 @@ class Pipeline:
                            "headline": s.headline} for k, s in self.stages.items()},
             "route_taken": self.route_taken,
             "retried": self.retried,
+            "memory": self.memory,
         }  # fmt: skip
 
     @classmethod
@@ -422,6 +443,7 @@ class Pipeline:
                 pipe.stages[key] = Stage(value["state"], list(value["detail"]), value.get("link"),
                                          value.get("headline", ""))  # fmt: skip
         pipe.route_taken, pipe.retried = data.get("route_taken"), bool(data.get("retried"))
+        pipe.memory = data.get("memory")
         return pipe
 
 

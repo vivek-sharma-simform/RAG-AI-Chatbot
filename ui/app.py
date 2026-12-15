@@ -23,6 +23,7 @@ from pipeline import Pipeline  # ui/pipeline.py: Streamlit puts this folder on t
 API = os.environ.get("API_URL", "http://localhost:8000").rstrip("/")  # from this server
 # The API as the visitor's browser reaches it (source PDF links); differs inside containers.
 PUBLIC_API = os.environ.get("PUBLIC_API_URL", API).rstrip("/")
+MAX_TURNS = 3  # earlier question/answer pairs sent with a question (the API's limit)
 EXAMPLES = [
     "What was TCS's consolidated revenue in FY2025?",
     "Compare Infosys and TCS consolidated profit for FY2026.",
@@ -117,16 +118,34 @@ def draw(live: Any, pipe: Pipeline, text: str, log: list[str], *, typing: bool) 
             st.markdown("\n".join(log))
 
 
+def recent_turns() -> list[dict[str, str]]:
+    """The last answered question/answer pairs, oldest first, sent so follow-ups make sense.
+    Each question is sent as the agent understood it (follow-ups already made standalone)."""
+    turns: list[dict[str, str]] = []
+    asked: str | None = None
+    for turn in st.session_state.history:
+        if turn["role"] == "user":
+            asked = turn["text"]
+        elif asked and "answer" in turn and "error" not in turn:
+            # Trimmed: only its gist resolves references, and the API caps the length.
+            answer = turn["answer"][:1000]
+            turns.append({"question": turn.get("asked") or asked, "answer": answer})
+            asked = None
+    return turns[-MAX_TURNS:]
+
+
 def ask(question: str, live: Any) -> dict[str, Any]:
     """Send the question and draw its progress in `live` as events arrive: the diagram lights up
     stage by stage, the answer types out as it streams. Returns the finished turn."""
     own = {"X-Groq-Key": st.session_state.get("groq_key"),
            "X-Gemini-Key": st.session_state.get("gemini_key")}  # fmt: skip
     headers = {name: key.strip() for name, key in own.items() if key and key.strip()}
-    body = {"question": question, "session_id": st.session_state.session_id}
+    body = {"question": question, "session_id": st.session_state.session_id,
+            "history": recent_turns()}  # fmt: skip
     log = [f"**Request**: POST {API}/chat (your keys: {', '.join(sorted(headers)) or 'none'})"]
     pipe = Pipeline()
     result: dict[str, Any] = {"error": "No answer came back from the API.", "cause": ""}
+    asked: str | None = None  # the question as the agent understood it (after memory)
     text, last_draw = "", 0.0
     draw(live, pipe, text, log, typing=False)
     try:
@@ -140,7 +159,12 @@ def ask(question: str, live: Any) -> dict[str, Any]:
                         "pipeline": pipe.to_dict()}  # fmt: skip
             for name, data in sse(response):
                 pipe.update(name, data)
-                if name == "guard":
+                if name == "memory":
+                    asked = data["question"]
+                    log.append(f"**Conversation memory** ({data['turns']} earlier turns): "
+                               + (f"follow-up read as “{asked}”" if data["changed"]
+                                  else "the question stands on its own"))  # fmt: skip
+                elif name == "guard":
                     masked = ", ".join(data.get("pii_masked") or []) or "nothing"
                     log.append(f"**PII guard** (Presidio): masked {masked}")
                 elif name == "step":
@@ -172,6 +196,8 @@ def ask(question: str, live: Any) -> dict[str, Any]:
                   "cause": type(exc).__name__}  # fmt: skip
         pipe.update("error", {"cause": result["cause"]})
     result["log"], result["pipeline"] = log, pipe.to_dict()
+    if asked:
+        result["asked"] = asked
     return result
 
 
@@ -248,6 +274,7 @@ st.session_state.setdefault("session_id", uuid.uuid4().hex)
 st.session_state.setdefault("history", [])
 st.session_state.setdefault("voted", {})
 
+has_key = bool((st.session_state.get("groq_key") or "").strip())
 with st.sidebar:
     st.header("FinSight")
     st.write("Cited answers from the FY2024-FY2026 annual reports of the 10 Nifty IT companies.")
@@ -265,6 +292,11 @@ with st.sidebar:
         help="Free at aistudio.google.com/apikey. Used only if your Groq quota runs out.",
     )
     st.caption("Keys stay in this browser session and are sent with each question only.")
+    st.subheader("Try a question")
+    for n, example in enumerate(EXAMPLES):
+        if st.button(example, key=f"side-ex-{n}", disabled=not has_key, width="stretch"):
+            st.session_state.picked = example
+    st.caption("Follow-ups work too: ask “And in FY2024?” after an answer.")
     if st.button("New conversation"):
         st.session_state.history, st.session_state.voted = [], {}
         st.session_state.session_id = uuid.uuid4().hex
@@ -279,13 +311,13 @@ for i, turn in enumerate(st.session_state.history):
         else:
             show(turn, i)
 
-has_key = bool((st.session_state.get("groq_key") or "").strip())
+has_key = bool((st.session_state.get("groq_key") or "").strip())  # the field may just have changed
 if not has_key:
     st.info(
         "Add your free Groq API key in the sidebar to start ([get one](https://console.groq.com/keys))."
     )
 
-picked = None
+picked = st.session_state.pop("picked", None)  # a sidebar example clicked
 if not st.session_state.history:
     cols = st.columns(2)
     for n, example in enumerate(EXAMPLES):
